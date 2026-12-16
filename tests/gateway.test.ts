@@ -28,14 +28,14 @@ describe('gateway', () => {
 
   it('rejects missing and wrong bearer tokens with 401', async () => {
     const { app } = make();
-    expect((await request(app).post('/api/v1/triage').send({ input: 'x' })).status).toBe(401);
-    const bad = await request(app).post('/api/v1/triage').set('Authorization', 'Bearer nope').send({ input: 'x' });
+    expect((await request(app).post('/api/v1/triage').send({ input: 'x', age_years: 40 })).status).toBe(401);
+    const bad = await request(app).post('/api/v1/triage').set('Authorization', 'Bearer nope').send({ input: 'x', age_years: 40 });
     expect(bad.status).toBe(401);
   });
 
   it('404s on an unknown module', async () => {
     const { app } = make();
-    const res = await request(app).post('/api/v1/unknown').set(auth).send({ input: 'x' });
+    const res = await request(app).post('/api/v1/unknown').set(auth).send({ input: 'x', age_years: 40 });
     expect(res.status).toBe(404);
   });
 
@@ -45,11 +45,20 @@ describe('gateway', () => {
     expect(res.status).toBe(400);
   });
 
+  it('requires age_years on every clinical module', async () => {
+    const { app } = make();
+    for (const m of ['intake', 'triage', 'discharge', 'caregiver', 'chatbot', 'voice']) {
+      const res = await request(app).post(`/api/v1/${m}`).set(auth).send({ input: 'x' });
+      expect(res.status).toBe(400);
+      expect(res.body.fields).toEqual(['age_years']);
+    }
+  });
+
   it('carries the fixed disclaimer on 400 and 501 module responses', async () => {
     const { app } = make();
     const bad = await request(app).post('/api/v1/triage').set(auth).send({});
     expect(bad.body.disclaimer).toBe(DISCLAIMER);
-    const nyi = await request(app).post('/api/v1/discharge').set(auth).send({ input: 'x' });
+    const nyi = await request(app).post('/api/v1/caregiver').set(auth).send({ input: 'x', age_years: 40 });
     expect(nyi.body.disclaimer).toBe(DISCLAIMER);
   });
 
@@ -61,8 +70,8 @@ describe('gateway', () => {
 
   it('returns 501 for modules not built yet', async () => {
     const { app } = make();
-    for (const m of ['discharge', 'caregiver', 'chatbot', 'voice']) {
-      const res = await request(app).post(`/api/v1/${m}`).set(auth).send({ input: 'chest pain' });
+    for (const m of ['caregiver', 'chatbot', 'voice']) {
+      const res = await request(app).post(`/api/v1/${m}`).set(auth).send({ input: 'chest pain', age_years: 40 });
       expect(res.status).toBe(501);
     }
   });
@@ -70,7 +79,7 @@ describe('gateway', () => {
   it('rejects malformed Authorization headers', async () => {
     const { app } = make();
     for (const h of ['Basic abc', 'Bearer', `bearer ${TOKEN}`, '']) {
-      const res = await request(app).post('/api/v1/triage').set('Authorization', h).send({ input: 'x' });
+      const res = await request(app).post('/api/v1/triage').set('Authorization', h).send({ input: 'x', age_years: 40 });
       expect(res.status).toBe(401);
     }
   });
@@ -79,7 +88,7 @@ describe('gateway', () => {
     const { app } = make();
     const bad = await request(app).post('/api/v1/triage').set(auth).set('Content-Type', 'application/json').send('{not json');
     expect(bad.status).toBe(400);
-    const extra = await request(app).post('/api/v1/triage').set(auth).send({ input: 'x', admin: true });
+    const extra = await request(app).post('/api/v1/triage').set(auth).send({ input: 'x', age_years: 40, admin: true });
     expect(extra.status).toBe(400);
   });
 
@@ -91,14 +100,14 @@ describe('gateway', () => {
 
   it('sets Cache-Control: no-store on /api responses', async () => {
     const { app } = make();
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: 'x' });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: 'x', age_years: 40 });
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
   it('throttles repeated auth failures independently of the general limit', async () => {
     const { app } = make();
     const codes: number[] = [];
-    for (let i = 0; i < 12; i++) codes.push((await request(app).post('/api/v1/triage').send({ input: 'x' })).status);
+    for (let i = 0; i < 12; i++) codes.push((await request(app).post('/api/v1/triage').send({ input: 'x', age_years: 40 })).status);
     expect(codes.slice(0, 10).every((c) => c === 401)).toBe(true);
     expect(codes[11]).toBe(429);
     const ok = await request(app).get('/health');
@@ -108,7 +117,7 @@ describe('gateway', () => {
   it('does not count successful requests toward the auth-failure limit', async () => {
     const { app } = make();
     for (let i = 0; i < 15; i++) {
-      expect((await request(app).post('/api/v1/discharge').set(auth).send({ input: 'x' })).status).toBe(501);
+      expect((await request(app).post('/api/v1/caregiver').set(auth).send({ input: 'x', age_years: 40 })).status).toBe(501);
     }
   });
 
@@ -121,9 +130,9 @@ describe('gateway', () => {
 
   it('logs [module, model, latency, status] and never the request body', async () => {
     const { app, logs } = make();
-    await request(app).post('/api/v1/discharge').set(auth).send({ input: 'SECRET-PHI-123-45-6789' });
-    const entry = logs.find((l) => l.module === 'discharge');
-    expect(entry).toMatchObject({ module: 'discharge', status: 501 });
+    await request(app).post('/api/v1/caregiver').set(auth).send({ input: 'SECRET-PHI-123-45-6789', age_years: 40 });
+    const entry = logs.find((l) => l.module === 'caregiver');
+    expect(entry).toMatchObject({ module: 'caregiver', status: 501 });
     expect(entry).toHaveProperty('model');
     expect(typeof entry?.latency_ms).toBe('number');
     expect(JSON.stringify(logs)).not.toContain('SECRET-PHI');

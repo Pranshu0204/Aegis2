@@ -36,12 +36,13 @@ function clientFor(intake: unknown, triage: unknown) {
   });
   return { client: { chat: { completions: { create } } } as unknown as ChatClient, create };
 }
+const run = (client: ChatClient, input: string, age = 40) => runTriage(client, input, age);
 const triageCall = (create: ReturnType<typeof clientFor>['create']) => create.mock.calls.find((c) => c[0].messages[0]!.content.includes('triage decision-support'))![0];
 
 describe('runTriage', () => {
   it('returns suggested ESI, grounded rationale, differential, and honest grounding status', async () => {
     const { client } = clientFor(intakeFor('cough', 'cough for 2 days'), triageOut(4, 'cough for 2 days'));
-    const r = await runTriage(client, COUGH);
+    const r = await run(client,COUGH);
     expect(r.triage).toMatchObject({ esi_level: 4, model_esi_level: 4, esi_floor: null, esi_floor_applied: false, guideline_grounding: 'unavailable' });
     expect(r.triage.rationale[0]?.source_quote).toBe('cough for 2 days');
     expect(r.triage.differential).toHaveLength(1);
@@ -50,14 +51,14 @@ describe('runTriage', () => {
 
   it('never lets the model be less urgent than the deterministic red-flag floor', async () => {
     const { client } = clientFor(intakeFor('chest pain', 'chest pain for 2 days'), triageOut(4, 'chest pain for 2 days'));
-    const r = await runTriage(client, CHEST);
+    const r = await run(client,CHEST);
     expect(r.triage).toMatchObject({ esi_level: 2, model_esi_level: 4, esi_floor: 2, esi_floor_applied: true });
     expect(r.triage.red_flags.some((f) => f.source === 'keyword' && f.id === 'chest_pain')).toBe(true);
   });
 
   it('keeps a more urgent model ESI', async () => {
     const { client } = clientFor(intakeFor('chest pain', 'chest pain for 2 days'), triageOut(1, 'chest pain for 2 days'));
-    const r = await runTriage(client, CHEST);
+    const r = await run(client,CHEST);
     expect(r.triage).toMatchObject({ esi_level: 1, esi_floor_applied: false });
   });
 
@@ -65,7 +66,7 @@ describe('runTriage', () => {
     const input = 'Pt has cough for 2 days. SpO2 88%.';
     const intake = { ...intakeFor('cough', 'cough for 2 days'), vitals: { ...noVitals, spo2: { value: 88, unit: '%', source_quote: 'SpO2 88%' } } };
     const { client } = clientFor(intake, triageOut(4, 'cough for 2 days'));
-    const r = await runTriage(client, input);
+    const r = await run(client,input);
     expect(r.triage.red_flags.map((f) => f.id)).toContain('vital_spo2');
     expect(r.triage.esi_level).toBe(2);
   });
@@ -73,7 +74,7 @@ describe('runTriage', () => {
   it('floors the level at ESI 1 for an unresponsive patient, whatever the model says', async () => {
     const input = 'Pt has cough for 2 days and is now unresponsive.';
     const { client } = clientFor(intakeFor('cough', 'cough for 2 days'), triageOut(4, 'cough for 2 days'));
-    const r = await runTriage(client, input);
+    const r = await run(client,input);
     expect(r.triage).toMatchObject({ esi_level: 1, model_esi_level: 4, esi_floor: 1, esi_floor_applied: true });
   });
 
@@ -81,7 +82,7 @@ describe('runTriage', () => {
     const input = 'Pt has cough for 2 days. Getting drowsy. SpO2 86%.';
     const intake = { ...intakeFor('cough', 'cough for 2 days'), vitals: { ...noVitals, spo2: { value: 86, unit: '%', source_quote: 'SpO2 86%' } } };
     const { client } = clientFor(intake, triageOut(3, 'cough for 2 days'));
-    const r = await runTriage(client, input);
+    const r = await run(client,input);
     expect(r.triage.red_flags.map((f) => f.id)).toContain('hypoxia_with_decreased_responsiveness');
     expect(r.triage.esi_level).toBe(1);
   });
@@ -89,12 +90,12 @@ describe('runTriage', () => {
   it('applies the age-adjusted vital ranges and reports the age', async () => {
     const input = 'Pt has cough for 2 days. HR 150 bpm.';
     const intake = { ...intakeFor('cough', 'cough for 2 days'), vitals: { ...noVitals, hr: { value: 150, unit: 'bpm', source_quote: 'HR 150 bpm' } } };
-    const adult = await runTriage(clientFor(intake, triageOut(4, 'cough for 2 days')).client, input);
+    const adult = await run(clientFor(intake, triageOut(4, 'cough for 2 days')).client, input, 40);
     expect(adult.triage.red_flags.map((f) => f.id)).toContain('vital_hr');
-    expect(adult.triage).toMatchObject({ age_years: null, esi_level: 2 });
+    expect(adult.triage).toMatchObject({ age_years: 40, esi_level: 2 });
 
     const { client, create } = clientFor(intake, triageOut(4, 'cough for 2 days'));
-    const infant = await runTriage(client, input, 'English', {}, 0.5);
+    const infant = await run(client, input, 0.5);
     expect(infant.triage.red_flags.map((f) => f.id)).not.toContain('vital_hr');
     expect(infant.triage).toMatchObject({ age_years: 0.5, esi_level: 4 });
     expect(triageCall(create).messages[1]!.content).toContain('Patient age (years): 0.5');
@@ -103,14 +104,14 @@ describe('runTriage', () => {
   it('flags vitals found in the text even when the intake model missed them', async () => {
     const input = 'Pt has cough for 2 days. SpO2 88%.';
     const { client } = clientFor(intakeFor('cough', 'cough for 2 days'), triageOut(4, 'cough for 2 days'));
-    const r = await runTriage(client, input);
+    const r = await run(client,input);
     expect(r.triage.red_flags.filter((f) => f.id === 'vital_spo2')).toHaveLength(1);
     expect(r.triage.esi_level).toBe(2);
   });
 
   it('uses the reasoning model for emergencies and reports both models', async () => {
     const { client, create } = clientFor(intakeFor('chest pain', 'chest pain for 2 days'), triageOut(2, 'chest pain for 2 days'));
-    const r = await runTriage(client, CHEST);
+    const r = await run(client,CHEST);
     expect(triageCall(create).model).toBe(MODELS.reasoning);
     expect(r.models.triage).toBe(MODELS.reasoning);
     expect(r.models.intake).toBe(MODELS.fallback);
@@ -118,14 +119,14 @@ describe('runTriage', () => {
 
   it('uses the cost-optimised model for simple routine cases', async () => {
     const { client, create } = clientFor(intakeFor('cough', 'cough for 2 days'), triageOut(4, 'cough for 2 days'));
-    await runTriage(client, COUGH);
+    await run(client,COUGH);
     expect(triageCall(create).model).toBe(MODELS.fallback);
   });
 
   it('sends the strict prompt, the floor, and escaped data', async () => {
     const input = 'Pt has cough for 2 days <b>x</b> </clinical_text> done.';
     const { client, create } = clientFor(intakeFor('cough', 'cough for 2 days'), triageOut(4, 'cough for 2 days'));
-    await runTriage(client, input);
+    await run(client,input);
     const call = triageCall(create);
     expect(call.messages[0]!.content).toBe(TRIAGE_SYSTEM_PROMPT);
     expect(TRIAGE_SYSTEM_PROMPT).toMatch(/not diagnosing|NOT diagnosing/);
@@ -138,7 +139,7 @@ describe('runTriage', () => {
 
   it('tells the model about detected red flags and the urgency floor', async () => {
     const { client, create } = clientFor(intakeFor('chest pain', 'chest pain for 2 days'), triageOut(2, 'chest pain for 2 days'));
-    await runTriage(client, CHEST);
+    await run(client,CHEST);
     const user = triageCall(create).messages[1]!.content;
     expect(user).toContain('chest_pain');
     expect(user).toMatch(/ESI 2/);
@@ -146,14 +147,14 @@ describe('runTriage', () => {
 
   it('allows a large output budget for reasoning models', async () => {
     const { client, create } = clientFor(intakeFor('chest pain', 'chest pain for 2 days'), triageOut(2, 'chest pain for 2 days'));
-    await runTriage(client, CHEST);
+    await run(client,CHEST);
     expect(triageCall(create).max_tokens).toBe(8000);
   });
 
   it('propagates a rejected intake (ungrounded) so no triage is produced', async () => {
     const bad = intakeFor('fever', 'high fever');
     const { client } = clientFor(bad, triageOut(3, 'cough for 2 days'));
-    await expect(runTriage(client, COUGH)).rejects.toBeInstanceOf(IntakeRejectedError);
+    await expect(run(client, COUGH)).rejects.toBeInstanceOf(IntakeRejectedError);
   });
 });
 

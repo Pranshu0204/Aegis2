@@ -33,7 +33,7 @@ const reply = (o: unknown) => ({ choices: [{ message: { role: 'assistant', conte
 describe('POST /api/v1/intake', () => {
   it('returns the verified record, model, and the fixed disclaimer', async () => {
     const { app, logs } = make(() => reply(good));
-    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(200);
     expect(res.body.record.medications[0].name).toBe('aspirin');
     expect(res.body.disclaimer).toBe(DISCLAIMER);
@@ -43,7 +43,7 @@ describe('POST /api/v1/intake', () => {
   it('rejects ungrounded output with 502 and never returns the model text', async () => {
     const bad = { ...good, allergies: [{ substance: 'penicillin', reaction: null, source_quote: 'allergic to penicillin', assertion: 'present', experiencer: 'patient' }] };
     const { app, logs } = make(() => reply(bad));
-    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(502);
     expect(res.body.error).toBe('OUTPUT_REJECTED');
     expect(res.body.disclaimer).toBe(DISCLAIMER);
@@ -55,7 +55,7 @@ describe('POST /api/v1/intake', () => {
     const { app } = make(() => {
       throw new Error('down');
     });
-    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(503);
     expect(res.body.error).toBe('AI_UNAVAILABLE');
     expect(res.body.disclaimer).toBe(DISCLAIMER);
@@ -63,7 +63,7 @@ describe('POST /api/v1/intake', () => {
 
   it('503s when no provider key is configured', async () => {
     const app = createApp({ authToken: TOKEN, log: () => {} });
-    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(503);
     expect(res.body.error).toBe('PROVIDER_NOT_CONFIGURED');
     expect(res.body.disclaimer).toBe(DISCLAIMER);
