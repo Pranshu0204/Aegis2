@@ -4,6 +4,17 @@ All notable changes to the AEGIS Medical AI system will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+### Phase 1 foundation — 2026-12-16
+- Added Node.js 22 selection (`.nvmrc`) and a GitHub Actions workflow running locked dependency installation, type-checking and provider-mocked tests with read-only repository permissions. Hosted results are recorded per commit in GitHub Actions.
+- Added shared, validated model-role configuration through `OPENROUTER_MODEL_REASONING`, `OPENROUTER_MODEL_FALLBACK`, `OPENROUTER_MODEL_MULTILINGUAL` and `OPENROUTER_MODEL_MULTIMODAL`; routing, fallback and reasoning timeouts use the same role map. Provisional defaults are `deepseek/deepseek-r1-0528` and `google/gemini-3-flash-preview`, replacing the earlier illustrative IDs.
+- Added `npm run check:models`, an operator-only public catalog check for listed IDs and current text-client metadata. It passed on 2026-12-16 without credentials or inference; account access and clinical/media suitability remain unverified.
+- Prepared `npm run test:live` with an explicit opt-in, provider-key requirement, 1–12 SDK-attempt cap, fixed software fixtures and metadata-only summaries. Unit tests exercise the flow with a fake provider; authenticated paid inference remains pending credentials and authorization. The attempt cap is not a dollar cap.
+- Recorded local verification: `npm run lint` passed and `npm test` passed with 247 tests across 13 files, compared with the 159-test baseline.
+- Added README setup instructions and the provisional Phase 1 reference-parity matrix. Replaced stale completion percentages and session state with implemented behavior and pending evidence. The reference frontend/prompts/schemas, audience contract, four missing modules, retrieval and deployment remain open.
+- Clarified that model configuration and software checks do not resolve the existing clinical parsing/rule limitations or establish HIPAA compliance, clinical accuracy or production readiness.
+
+The earlier entries below record design and implementation history. References to reviews are engineering history, not evidence of clinical validation; architecture/feature specifications remain targets unless current status identifies their implementation.
+
 ### Added
 - Modular architecture blueprint decomposing legacy prototype into specialized modules.
 - Model router specifications integrating DeepSeek-R1, Gemini 3 Flash, and Llama-3-70B-Medical.

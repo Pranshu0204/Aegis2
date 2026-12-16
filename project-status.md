@@ -1,53 +1,57 @@
-# AEGIS Project Status & Session State
+# AEGIS project status
 
-## 1. Milestone Tracking
-- **Active Milestone:** Phase 1 (Foundation & Backend Gateway Architecture)
-- **Target Deadline:** 4-Week Sprint Schedule
-- **Overall Completion:** 25% (Architecture and interface specifications finalized)
+Updated 2026-12-16. This describes implemented behavior and recorded checks; [the Phase 1 baseline](docs/phase-1-baseline.md) defines outstanding acceptance work.
 
-## 2. Sprint Roadmap Checklist
+## Current milestone
 
-### Week 1: Foundation — Backend Ownership & Security
-- [x] Draft and finalize comprehensive architecture specifications.
-- [x] Initialize Node.js API Gateway repository (Step 0; OpenRouter SDK config pending Step 8).
-- [ ] Migrate client-side Gemini key to server-side environment variables.
-- [x] Implement rate limiting and input size controls at gateway level.
-- [x] Implement structured request logging: \`[module, model, latency, status]\`.
+- Phase 1, Priority 1: development baseline and model configuration.
+- Baseline commit: `79351e7dcfaa2a8108a9107bcad95afcfdd0adec`.
+- Working branch: `feat/phase-1-foundation`.
+- No measured overall completion percentage is available. The earlier four-week roadmap is a planning assumption, not a validated delivery estimate.
 
-### Week 2: Core Features — Functional Floor & Trust Layers
-- [ ] Connect Triage, Discharge, Intake, Caregiver, Chatbot, and Voice modules to Gateway.
-- [ ] Implement Hallucination Mitigation Layer 1 (Grounding) and Layer 2 (Confidence scoring).
-- [ ] Implement Layer 3 (Clinical Rule Engine for drug contraindications and vitals check).
-- [ ] Build degraded-mode error state handling in React UI.
+## Implemented
 
-### Week 3: Trust, Safety & Feedback Infrastructure
-- [ ] Build UI visualization for DeepSeek-R1 Chain-of-Thought reasoning traces.
-- [ ] Implement multi-audience output formatting (Clinician, Patient, Technical).
-- [ ] Deploy consent and data-handling disclosures for audio and file uploads.
-- [ ] Deploy thumbs up/down and correction capture form (Foundation for continuous learning).
-- [ ] Build automated test suite for clinical modules.
+- Express gateway with server-side provider key handling, Bearer auth, rate/body limits, strict request validation, metadata request logging and concurrency/deadline controls.
+- Intake: evidence-linked text extraction, schema/value/quote checks, assertion/experiencer labels, unit-bearing vitals and possible-omission warnings.
+- Triage: Intake plus model suggestions and a deterministic keyword/vital red-flag screen with a server-enforced urgency floor; degraded responses retain the screen.
+- Shared configurable model roles and fallback wrapper. The four server-side overrides are `OPENROUTER_MODEL_REASONING`, `OPENROUTER_MODEL_FALLBACK`, `OPENROUTER_MODEL_MULTILINGUAL` and `OPENROUTER_MODEL_MULTIMODAL`.
+- Node.js 22 baseline, offline provider-mocked tests, GitHub Actions definition, public catalog checker and guarded live-smoke command.
 
-### Week 4: Security Hardening & Staging Deployment
-- [ ] Deploy Cloudflare Worker edge inspection (Rate limit, WAF, regex HIPAA checks).
-- [ ] Conduct accessibility pass (44px targets, color+icon severity indicators, keyboard navigation).
-- [ ] Configure Sentry telemetry and performance monitoring.
-- [ ] Deploy system to staging environment on Vercel/Cloudflare.
+Discharge, Caregiver, Chatbot and Voice return `501 NOT_IMPLEMENTED`. There is no frontend, guideline retrieval, calibrated confidence layer, feedback UI, persistent database, Cloudflare worker or staging deployment in this checkout. The current client uses text chat completions; image/audio and voice behavior are not implemented by assigning a model role.
 
----
+## Verification
 
-## 3. Deferred / Parallel Tracks (Post-Phase 1)
-- [ ] CITI training completion and PhysioNet DUA approval for MIMIC-III dataset.
-- [ ] Institutional Review Board (IRB) review for partner clinical datasets.
-- [ ] Neo4j Patient-Centric Knowledge Graph deployment (Pending PHI persistence decision).
-- [ ] Automated continuous fine-tuning pipeline based on collected feedback.
+| Check | Recorded result on 2026-12-16 | Meaning |
+| --- | --- | --- |
+| `npm run lint` | Passed | TypeScript check (`tsc --noEmit`) |
+| `npm test` | 247 passed across 13 files | Unit/API checks with mocked providers; baseline was 159 |
+| `npm run check:models` | Passed | Public catalog metadata only; no key or inference |
+| `npm run test:live` | Not executed | Provider key and explicit permission for paid requests pending |
+| GitHub Actions | [Per-commit workflow results](https://github.com/Pranshu0204/Aegis2/actions) | Hosted execution is recorded for each pushed commit |
+| Clinical evaluation, latency/uptime and staging | Pending | No accuracy, hallucination, compliance or readiness claim |
 
----
+The smoke flow was exercised with a fake provider in unit tests; this is separate from authenticated external inference.
 
-## 4. Where We Left Off (Session Context)
-- **Active Branch:** \`feat/0-gateway-scaffolding\` (uncommitted; repo was git-init'd this session)
-- **Done:** Step 0 gateway scaffold: 15 tests passing, \`tsc --noEmit\` clean, security-reviewer pass applied (auth-failure limiter, strict schema, no-store, localhost bind, timeouts).
-- **Also done:** Step 8 (`callWithFallback`), Step 7 (`selectOptimalModel`), Step 3 (Intake, wired end to end); 86 tests passing total. Healthcare-review schema changes (assertion/experiencer, unit-bearing vitals, `missing_information` enum, `possible_omissions`) approved and implemented. Open: per-module model timeout (5s default vs. DeepSeek-R1 latency). Downstream rule: Triage must only count items with `assertion: present` and `experiencer: patient` (including red flags).
-- **Triage done (Step 1):** 159 tests passing total; healthcare and security reviews applied, plus ESI 1 floor, `age_years` pediatric vitals, and text-parsed vitals for the AI-down path. Keyword list, ESI 1 criteria and vital thresholds in `services/redFlags.ts` need clinician sign-off before any real use. Open: guideline retrieval (Node 2) to ground the differential; the age is request-supplied only (not extracted from the text).
-- **Next Task:** Discharge, Caregiver, Chatbot, Voice (add each to `controllers/moduleController.ts` using the router + wrapper). Triage should add a deterministic red-flag keyword check alongside the model's `red_flag_mentions`.
-- **Open Items:** Copy \`.env.example\` to \`.env\` and set \`GATEWAY_AUTH_TOKEN\` (32+ chars, \`openssl rand -hex 32\`) and \`OPENROUTER_API_KEY\`; no React client exists yet in this repo, so \`VITE_GEMINI_API_KEY\` removal is pending the client import.
-- **Next Command to Run:** \`npm run dev:server\`
+Provisional model defaults: reasoning `deepseek/deepseek-r1-0528`; fallback, multilingual and multimodal `google/gemini-3-flash-preview`. Catalog listing does not validate account access, successful inference, clinical suitability or multilingual/media quality.
+
+The live smoke requires `AEGIS_RUN_LIVE_TESTS=1`, `OPENROUTER_API_KEY` and an `AEGIS_LIVE_MAX_REQUESTS` value from 1 to 12. An allowance of 8 covers the five-attempt default path if none fails, plus some fallbacks. It caps SDK attempts, not dollars, and uses English software-test text only. See [README](README.md) before running it.
+
+## Pending Phase 1 work
+
+- Obtain the separate reference-app source, prompts and schemas; confirm the provisional [six-module parity matrix](docs/phase-1-baseline.md#provisional-reference-app-parity-matrix). Resolve clinician/patient/caregiver versus clinician/patient/technical output expectations.
+- Complete separately authorized provider inference smoke checks. Do not infer paid authorization from a catalog check.
+- Address clinical parsing/rule limitations, obtain clinician review of red-flag criteria and vital thresholds, and add guideline retrieval plus evaluated confidence behavior. Current Triage declares `guideline_grounding: "unavailable"`; age is request-supplied rather than extracted.
+- Build the frontend, four remaining modules, source/rationale displays, consent and feedback flows, and degraded-mode UX.
+- Complete relevant clinical/end-to-end evaluation, accessibility, edge controls, monitoring and staging acceptance.
+
+The existing keyword screen is implemented; it is not a future missing feature. Clinical limitations remain open Priority 2 work and have not been fixed by the foundation changes.
+
+## Deferred tracks
+
+MIMIC data access/CITI/DUA, hospital IRB partnerships, patient knowledge graphs/persistence, fine-tuning/continuous learning and verification layers 4–5 are outside the revised Phase 1 delivery dependency chain. Persisting patient data requires a separate explicit data-handling decision. Phase 1 feedback collection does not imply permission to train on it.
+
+## Local operation
+
+Follow [README setup](README.md#local-setup): copy `.env.example` to ignored `.env`, set a local `GATEWAY_AUTH_TOKEN` of at least 32 characters, and retain valid model IDs or omit overrides for defaults. A blank provider key is permitted for failure-path checks. Start with `npm run dev:server`.
+
+`GET /health` reports process liveness only. Without a provider key, valid Intake/Triage requests return `503 PROVIDER_NOT_CONFIGURED`; Triage retains its deterministic screen. This is not a working-inference or clinical-readiness check.

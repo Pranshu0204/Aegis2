@@ -1,16 +1,25 @@
-# AEGIS Technical Architecture & System Design
+# AEGIS technical architecture and system design
 
-## 1. High-Level System Architecture
-The application runs as a secure client-server platform. Client browsers communicate with an API Gateway protected by Cloudflare Workers edge security. The Gateway orchestrates execution across a 6-node clinical pipeline.
+## Implemented architecture
 
-\`\`\`
+The current checkout is an Express text API: request → Bearer auth/rate and input controls → Intake or Triage → shared model router/fallback wrapper → OpenRouter. Triage also runs a deterministic red-flag screen and applies its urgency floor. Discharge, Caregiver, Chatbot and Voice remain `501` paths.
+
+Model roles come from `src/server/config/models.ts` and four server-side `OPENROUTER_MODEL_*` overrides. The provisional reasoning default is `deepseek/deepseek-r1-0528`; fallback, multilingual and multimodal default to `google/gemini-3-flash-preview`. Public catalog verification is an operator command, not a startup/request dependency. It verifies text-client metadata, not account access, inference or clinical/media suitability.
+
+There is no React client, retrieval node, six-node orchestrator, database, edge worker or feedback system in this checkout. Logs contain request metadata rather than the proposed raw clinical session records. Triage explicitly returns `guideline_grounding: "unavailable"`. See [the Phase 1 baseline](docs/phase-1-baseline.md) for acceptance gaps.
+
+## 1. Target high-level architecture
+
+The following diagram is a design proposal. Cloudflare edge protection, the six-node pipeline and database are not implemented. Any persistence of patient data requires a separate data-handling/consent decision; the database shown is not a Phase 1 prerequisite.
+
+```
 ┌────────────────────────────────────────────────────────┐
 │               Client Interface (React)                 │
 └───────────────────────────┬────────────────────────────┘
                             │ HTTPS (Bearer Auth)
 ┌───────────────────────────▼────────────────────────────┐
 │         Cloudflare Worker Edge Security                │
-│    (Rate Limiting, WAF, Input Sanitization, HIPAA)     │
+│    (Rate Limiting, WAF, Input Validation — planned)     │
 └───────────────────────────┬────────────────────────────┘
                             │ Cleaned Request
 ┌───────────────────────────▼────────────────────────────┐
@@ -37,10 +46,12 @@ Node 4: Verification      Node 5: Explanation       Node 6: Feedback Loop
               │ TimescaleDB / Postgres    │
               │ (Node Session Log Store)  │
               └───────────────────────────┘
-\`\`\`
+```
 
-## 2. Directory Structure Taxonomy
-\`\`\`
+## 2. Target directory structure
+
+This taxonomy includes proposed files and directories, not a listing of the current checkout. In particular, `src/client`, `src/server/nodes` and `security/cloudflare_audit.ts` do not exist yet.
+```
 aegis/
 ├── CLAUDE.md
 ├── project-spec.md
@@ -74,12 +85,13 @@ aegis/
 │       │   └── FeedbackNode.ts
 │       ├── services/               # Clinical rule engine, RAG search
 │       └── types/                  # Shared data schemas & session types
-\`\`\`
+```
 
-## 3. Node-Level Session Logging Schema
-Granular debugging logs every step of inference to TimescaleDB/PostgreSQL:
+## 3. Proposed node-level session logging schema
 
-\`\`\`typescript
+This interface is a design sketch, not a persisted runtime record. Current logging is metadata-only. Do not introduce raw-input/output persistence from this sketch without an explicit approved data-handling scope:
+
+```typescript
 export interface NodeSessionLog {
   nodeId: string;
   nodeName: string;
@@ -112,11 +124,13 @@ export interface NodeSessionLog {
     cost_usd?: number;
   };
 }
-\`\`\`
+```
 
-## 4. Degraded-Mode UX Protocols
-When external LLM providers fail or time out (> 5000ms), the system falls back gracefully:
-1. **Fallback Model Trigger:** OpenRouter automatically attempts secondary and tertiary model tiers. A model attempt is abandoned after 5000ms for standard models and 60000ms for the reasoning model (DeepSeek-R1), which needs time to think before answering.
-2. **Deterministic Fallback:** If all external providers fail, the gateway responds with cached emergency guidelines and a high-visibility alert: *"AI Copilot offline. Displaying local clinical protocols."*
-3. **Deterministic Red-Flag Screen:** Triage runs a keyword and vital-sign red-flag screen before any model call. Its findings set a minimum urgency that the model cannot override (immediate flag: ESI 1, for loss of consciousness or unresponsiveness, not breathing or cardiac arrest, or low SpO2 with decreased responsiveness; critical flag: ESI 2 or more urgent; high flag: ESI 3 or more urgent). Vital-sign ranges are age-adjusted below age 12 using the request's `age_years`, and vitals are also parsed straight from the text, so the screen and its floor are returned even when the AI path fails.
-4. **No Partial State Corruptions:** Failed node executions abort pipeline transactions and append error telemetry to the session database.
+## 4. Implemented failure behavior and remaining UX
+
+1. **Bounded fallback:** The application's wrapper tries the selected model followed by configured reasoning/fallback/multimodal roles, deduplicating IDs. The SDK has retries disabled. Attempts use 5 seconds for standard models and 60 seconds for the configured reasoning role, bounded by the shared 70-second request budget and client-disconnect signal.
+2. **Structured failures:** Valid Intake/Triage requests without a configured provider return `503 PROVIDER_NOT_CONFIGURED`. Exhausted model attempts return `503 AI_UNAVAILABLE`; rejected output returns `502 OUTPUT_REJECTED`. The gateway includes a fixed non-diagnostic disclaimer. It does not return cached medical guidelines.
+3. **Deterministic screen:** Triage includes its keyword/vital red-flag screen on AI failure and enforces its urgency floor on successful model output. Request-supplied `age_years` selects age-aware vital rules; text-parsed vitals can contribute before inference. These rules and parsing still require clinical review and further work; this foundation change does not validate them.
+4. **Pending UI:** A client must display loading, offline, rejection and degraded states, including the deterministic screen. No high-visibility UI alert, session-database telemetry or transactional node pipeline exists yet.
+
+`GET /health` only establishes process liveness. Public catalog checks, mocked tests and the prepared English-text live smoke have distinct scopes; see [README](README.md) and [recorded verification](project-status.md#verification).

@@ -1,6 +1,7 @@
 import type { RequestHandler, Response } from 'express';
 import { moduleRequestSchema } from '../types/modules.js';
 import { DISCLAIMER } from '../config/disclaimer.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../config/models.js';
 import { AllProvidersFailedError, type ChatClient } from '../services/openrouter.js';
 import { IntakeRejectedError, runIntake } from '../services/intake.js';
 import { TriageRejectedError, runTriage } from '../services/triage.js';
@@ -8,6 +9,7 @@ import { degradedFrom, degradedInfo, type RedFlag } from '../services/redFlags.j
 
 export interface ModuleDeps {
   client?: ChatClient;
+  models?: ModelConfig;
   maxInFlight?: number;
 }
 
@@ -28,7 +30,7 @@ function classify(e: unknown, res: Response): Failure | null {
   return null;
 }
 
-export function makeModuleHandler({ client, maxInFlight = DEFAULT_MAX_IN_FLIGHT }: ModuleDeps): RequestHandler {
+export function makeModuleHandler({ client, models = DEFAULT_MODELS, maxInFlight = DEFAULT_MAX_IN_FLIGHT }: ModuleDeps): RequestHandler {
   let inFlight = 0;
   return async (req, res) => {
     const parsed = moduleRequestSchema.safeParse(req.body);
@@ -62,11 +64,11 @@ export function makeModuleHandler({ client, maxInFlight = DEFAULT_MAX_IN_FLIGHT 
     const ctx = { signal: abort.signal, deadline: Date.now() + REQUEST_BUDGET_MS };
     try {
       if (mod === 'intake') {
-        const { record, model } = await runIntake(client, input, language, ctx);
+        const { record, model } = await runIntake(client, input, language, ctx, models);
         res.locals.model = model;
         res.json({ record, model, disclaimer: DISCLAIMER });
       } else {
-        const result = await runTriage(client, input, language, ctx, age_years);
+        const result = await runTriage(client, input, language, ctx, age_years, models);
         res.locals.model = result.models.triage;
         res.json({ ...result, disclaimer: DISCLAIMER });
       }

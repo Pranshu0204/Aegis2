@@ -5,6 +5,7 @@ import { DISCLAIMER } from '../src/server/config/disclaimer.js';
 import { MODELS } from '../src/server/services/modelRouter.js';
 import type { ChatClient } from '../src/server/services/openrouter.js';
 import type { LogEntry } from '../src/server/types/modules.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../src/server/config/models.js';
 
 const TOKEN = 'test-token-0123456789-0123456789-ab';
 const auth = { Authorization: `Bearer ${TOKEN}` };
@@ -28,11 +29,11 @@ const triage = (esi: number) => ({
   differential: [],
 });
 
-function make(handler: (isIntake: boolean) => unknown) {
+function make(handler: (isIntake: boolean) => unknown, models?: ModelConfig) {
   const logs: LogEntry[] = [];
-  const create = vi.fn(async (b: { messages: { content: string }[] }) => handler(b.messages[0]!.content.includes('intake extraction component')));
-  const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, log: (e) => logs.push(e) });
-  return { app, logs };
+  const create = vi.fn(async (b: { model: string; messages: { content: string }[] }) => handler(b.messages[0]!.content.includes('intake extraction component')));
+  const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, models, log: (e) => logs.push(e) });
+  return { app, logs, create };
 }
 const reply = (o: unknown) => ({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
 
@@ -44,6 +45,17 @@ describe('POST /api/v1/triage', () => {
     expect(res.body.triage).toMatchObject({ esi_level: 2, model_esi_level: 4, esi_floor_applied: true, guideline_grounding: 'unavailable' });
     expect(res.body.disclaimer).toBe(DISCLAIMER);
     expect(logs.find((l) => l.module === 'triage')).toMatchObject({ status: 200, model: MODELS.reasoning });
+  });
+
+  it('uses app-configured models in both stages and reports the actual IDs', async () => {
+    const models = { ...DEFAULT_MODELS, fallback: 'test/intake', reasoning: 'test/triage' };
+    const { app, logs, create } = make((isIntake) => reply(isIntake ? intake : triage(4)), models);
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    expect(res.status).toBe(200);
+    expect(create.mock.calls.map(([body]) => body.model)).toEqual([models.fallback, models.reasoning]);
+    expect(res.body.models).toEqual({ intake: models.fallback, triage: models.reasoning });
+    expect(logs.find((entry) => entry.module === 'triage')?.model).toBe(models.reasoning);
+    expect(res.body.triage.esi_level).toBe(2);
   });
 
   it('returns deterministic red flags with the error when every provider fails', async () => {

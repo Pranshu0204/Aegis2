@@ -1,13 +1,10 @@
 import OpenAI from 'openai';
-import { MODELS } from './modelRouter.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../config/models.js';
 
 export type ChatClient = Pick<OpenAI, 'chat'>;
 
-export const DEFAULT_FALLBACKS = [
-  'deepseek/deepseek-r1',
-  'meta-llama/llama-3-70b-medical',
-  'google/gemini-3-flash',
-];
+const fallbackModels = (models: ModelConfig): readonly string[] => [models.reasoning, models.fallback, models.multimodal];
+export const DEFAULT_FALLBACKS = Object.freeze(fallbackModels(DEFAULT_MODELS));
 
 export interface Attempt {
   model: string;
@@ -33,7 +30,8 @@ export function createOpenRouterClient(apiKey: string, siteUrl?: string): ChatCl
 // Reasoning models think for many seconds before answering; standard models keep the 5s degraded-mode budget.
 export const STANDARD_TIMEOUT_MS = 5_000;
 export const REASONING_TIMEOUT_MS = 60_000;
-export const defaultTimeoutMs = (model: string) => (model === MODELS.reasoning ? REASONING_TIMEOUT_MS : STANDARD_TIMEOUT_MS);
+export const defaultTimeoutMs = (model: string, models: ModelConfig = DEFAULT_MODELS) =>
+  model === models.reasoning ? REASONING_TIMEOUT_MS : STANDARD_TIMEOUT_MS;
 
 // Per-request limits: abort when the client disconnects, and stop trying models when the total budget is spent.
 export interface CallCtx {
@@ -45,7 +43,8 @@ export interface CallOptions extends CallCtx {
   prompt: string;
   system?: string;
   model: string;
-  fallbacks?: string[];
+  models?: ModelConfig;
+  fallbacks?: readonly string[];
   timeoutMs?: number;
   maxTokens?: number;
   log?: (a: Attempt) => void;
@@ -54,7 +53,8 @@ export interface CallOptions extends CallCtx {
 const defaultLog = (a: Attempt) => console.warn(JSON.stringify({ msg: 'model failed, falling back', ...a }));
 
 export async function callWithFallback(client: ChatClient, opts: CallOptions) {
-  const { prompt, system, model, fallbacks = DEFAULT_FALLBACKS, timeoutMs, maxTokens, signal, deadline, log = defaultLog } = opts;
+  const { prompt, system, model, models = DEFAULT_MODELS, timeoutMs, maxTokens, signal, deadline, log = defaultLog } = opts;
+  const fallbacks = opts.fallbacks ?? fallbackModels(models);
   const messages = [...(system ? [{ role: 'system' as const, content: system }] : []), { role: 'user' as const, content: prompt }];
   const attempts: Attempt[] = [];
 
@@ -62,7 +62,7 @@ export async function callWithFallback(client: ChatClient, opts: CallOptions) {
     if (signal?.aborted) break;
     const remaining = deadline === undefined ? Infinity : deadline - Date.now();
     if (remaining <= 0) break;
-    const ms = Math.ceil(Math.min(timeoutMs ?? defaultTimeoutMs(m), remaining));
+    const ms = Math.ceil(Math.min(timeoutMs ?? defaultTimeoutMs(m, models), remaining));
     try {
       const attemptSignal = signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms);
       const completion = await client.chat.completions.create({ model: m, messages, ...(maxTokens && { max_tokens: maxTokens }) }, { signal: attemptSignal });

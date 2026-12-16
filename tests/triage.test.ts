@@ -3,6 +3,7 @@ import { runTriage, parseTriageOutput, TriageRejectedError, TRIAGE_SYSTEM_PROMPT
 import { IntakeRejectedError } from '../src/server/services/intake.js';
 import { MODELS } from '../src/server/services/modelRouter.js';
 import type { ChatClient } from '../src/server/services/openrouter.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../src/server/config/models.js';
 
 const ctx = { assertion: 'present', experiencer: 'patient' } as const;
 const noVitals = { hr: null, sbp: null, dbp: null, rr: null, spo2: null, temp: null };
@@ -114,6 +115,23 @@ describe('runTriage', () => {
     expect(triageCall(create).model).toBe(MODELS.reasoning);
     expect(r.models.triage).toBe(MODELS.reasoning);
     expect(r.models.intake).toBe(MODELS.fallback);
+  });
+
+  it('uses injected roles for both stages of emergency triage', async () => {
+    const models: ModelConfig = { ...DEFAULT_MODELS, fallback: 'test/intake', reasoning: 'test/triage' };
+    const { client, create } = clientFor(intakeFor('chest pain', 'chest pain for 2 days'), triageOut(4, 'chest pain for 2 days'));
+    const result = await runTriage(client, CHEST, 'English', {}, undefined, models);
+    expect(create.mock.calls.map(([body]) => body.model)).toEqual([models.fallback, models.reasoning]);
+    expect(result.models).toEqual({ intake: models.fallback, triage: models.reasoning });
+    expect(result.triage.esi_level).toBe(2);
+  });
+
+  it('uses the injected multilingual model in intake and triage', async () => {
+    const models = { ...DEFAULT_MODELS, multilingual: 'test/multilingual' };
+    const { client, create } = clientFor(intakeFor('cough', 'cough for 2 days'), triageOut(4, 'cough for 2 days'));
+    const result = await runTriage(client, COUGH, 'Spanish', {}, undefined, models);
+    expect(create.mock.calls.map(([body]) => body.model)).toEqual([models.multilingual, models.multilingual]);
+    expect(result.intake.language).toBe('Spanish');
   });
 
   it('uses the cost-optimised model for simple routine cases', async () => {

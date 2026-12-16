@@ -1,40 +1,44 @@
-# AEGIS Project Memory & Operating Directives
+# AEGIS project context and guardrails
 
-## 1. Project Overview & Identity
-- **Project Name:** AEGIS (Advanced Medical AI System with Explainable Decision-Making)
-- **Classification:** Healthcare Clinical AI System — HIPAA Compliant Architecture
-- **Core Mission:** Rebuild the client-side Google AI Studio prototype into a secure, production-grade clinical copilot with transparent chain-of-thought reasoning, multi-layer hallucination verification, and server-side secret isolation.
-- **Active Phase:** Phase 1 (Foundation & Backend Ownership via Option A: Hosted Models + RAG)
-- **Authoritative Docs:** Consult \`project-spec.md\` for functional requirements, \`architecture.md\` for node topology, and \`docs/features/\` for deep subsystem specifications.
+## Current scope
 
-## 2. Tech Stack & Dependencies
-- **Frontend:** React, TypeScript, Tailwind CSS, shadcn/ui
-- **Backend / API Gateway:** Node.js / Express (or Next.js App Router API handlers), TypeScript
-- **Inference & Orchestration:** OpenRouter API (\`openrouter.ai/api/v1\`), DeepSeek-R1 (primary reasoning workhorse), Gemini 3 Flash / MedGemini-2.5 (multimodal & voice), Meta Llama-3-70B-Medical (cost-optimized fallback)
-- **Edge Security & Routing:** Cloudflare Workers, KV Namespaces, Analytics Engine
-- **Persistence & Auditing:** TimescaleDB / PostgreSQL (node-level session logs and audit trails), Neo4j (Patient-Centric Knowledge Graph — Phase 2+ deferred)
-- **Agent Extensions:** \`skills.sh\` (\`vercel/medical-terminology\`, \`healthcare/hipaa-compliance\`, \`security/input-validation\`)
+AEGIS is a backend prototype for a clinician-supervised copilot, rebuilding a separate Google AI Studio reference app. Phase 1 uses hosted models plus planned retrieval. Intake and Triage are implemented API paths; Discharge, Caregiver, Chatbot and Voice return `501`. The reference frontend is not present. Clinical validation, HIPAA compliance and production readiness have not been established.
 
-## 3. Strict Operating Rules & Guardrails
-- **Zero Client-Side Secrets:** NEVER expose API keys in client-side bundles (remediates legacy \`VITE_GEMINI_API_KEY\`). All model requests must route through the server-side API Gateway.
-- **Branch Protection:** NEVER commit directly to \`main\`. Create isolated branches following \`feat/<issue-id>-<name>\` or \`fix/<issue-id>-<name>\`.
-- **Grounding Mandate:** All clinical claims produced by reasoning nodes must be grounded against retrieved medical guidelines or medical ontologies (UMLS/SNOMED).
-- **No Hallucinated Feature Attribution:** Do NOT apply SHAP feature perturbation to free-text LLM reasoning; use native DeepSeek-R1/Gemini Chain-of-Thought (CoT) traces and explicit citation mapping.
-- **PHI Persistence Restriction:** Do NOT write Patient Identifiable Information (PHI) to disk or database until explicit Business Associate Agreements (BAAs) and user consent workflows are deployed.
-- **Accessibility Floor:** Clinical interfaces must feature full keyboard navigation, screen-reader labels, 44px minimum touch targets, and color-plus-icon severity indicators.
+Read [README](README.md) for setup, [project-status.md](project-status.md) for recorded evidence and pending checks, and [docs/phase-1-baseline.md](docs/phase-1-baseline.md) for the provisional parity matrix and acceptance scope. [project-spec.md](project-spec.md), [architecture.md](architecture.md) and `docs/features/` distinguish intended systems from current behavior.
 
-## 4. Key CLI Commands
-- **Development Server:** \`npm run dev\`
-- **Gateway Server:** \`npm run dev:server\`
-- **Lint & Code Style:** \`npm run lint\`
-- **Type Checking:** \`npx tsc --noEmit\`
-- **Unit & Integration Tests:** \`npm run test\`
-- **Medical Reasoning Tests:** \`npm run test:medical-reasoning\`
-- **Cloudflare Worker Deploy:** \`npx wrangler deploy security/cloudflare_audit.ts\`
+## Stack and model configuration
 
-## 5. Documentation Maintenance Protocol
-- Use \`#\` in Claude Code to immediately register recurring reasoning errors or policy updates into this file.
-- After completing any feature or milestone:
-  1. Add an entry to \`changelog.md\` under \`[Unreleased]\`.
-  2. Update session state in \`project-status.md\` ("Where We Left Off").
-  3. Keep \`architecture.md\` synchronized if service boundaries or schemas change.
+- Implemented runtime: Node.js/Express, TypeScript, OpenAI SDK against OpenRouter, Zod, Vitest/Supertest. `.nvmrc` selects Node.js 22.
+- Frontend, Cloudflare edge infrastructure, retrieval and database systems are planned rather than installed capabilities.
+- Model roles are loaded from `OPENROUTER_MODEL_REASONING`, `OPENROUTER_MODEL_FALLBACK`, `OPENROUTER_MODEL_MULTILINGUAL` and `OPENROUTER_MODEL_MULTIMODAL` in `src/server/config/models.ts`.
+- Provisional defaults: `deepseek/deepseek-r1-0528` for reasoning; `google/gemini-3-flash-preview` for the other three roles. Blank overrides are invalid; omit a variable to use the default. Roles may share an ID.
+- Public catalog checks verify text-client metadata only. The live smoke is English text only; neither establishes clinical or voice/multimodal suitability.
+
+## Guardrails
+
+- Keep provider keys and the gateway token server-side. Never commit `.env`, log secrets, or embed the shared server token/key in client bundles. The reference client must be reviewed when imported; no client-secret migration is claimed yet.
+- Work on an isolated branch rather than committing directly to `main`. Current foundation branch: `feat/phase-1-foundation`.
+- Do not describe input-quote evidence as guideline grounding. Triage reports `guideline_grounding: "unavailable"` until retrieval exists. Its deterministic red-flag criteria and thresholds need clinician review; clinical parsing limitations remain open.
+- Describe source-linked rationales and measured behavior accurately. Do not present SHAP values or generated reasoning as proof of a model's causal decision process.
+- Do not persist identifiable patient information in logs, databases, feedback stores or test fixtures without an explicit data-handling decision and the required consent/vendor arrangements. Feedback collection is not permission to fine-tune.
+- Do not run paid inference without explicit authorization. `test:live` requires an opt-in flag, key and SDK-attempt limit; this is not a dollar cap. Do not put patient data in the fixed software smoke test.
+- Keep future client accessibility requirements: keyboard navigation, screen-reader labels, color-plus-icon severity indicators and 44px touch targets.
+- Keep MIMIC/IRB work, knowledge graphs, fine-tuning and verification layers 4–5 out of Phase 1 prerequisites. Resolve the audience-format conflict recorded in the baseline before implementing that contract.
+
+## Available commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm ci` | Install locked dependencies |
+| `npm run dev:server` | Gateway with watch mode |
+| `npm run start:server` | Gateway without watch mode |
+| `npm run lint` | Type-check via `tsc --noEmit`; not a style linter |
+| `npm test` | Provider-mocked unit and API tests |
+| `npm run check:models` | Public metadata GET; no inference/key needed |
+| `npm run test:live` | Guarded, potentially paid inference smoke; currently pending authorization/key |
+
+There is no frontend `npm run dev`, `test:medical-reasoning` script or deployable Cloudflare worker command yet. `GET /health` is liveness only.
+
+## Documentation maintenance
+
+After a change, update the Unreleased changelog, current status and any affected architecture/contracts. Record checks actually performed and distinguish local tests, public catalog checks, paid inference, hosted CI and clinical evaluation. Do not replace pending evidence with completion percentages or aspirational performance/compliance claims.

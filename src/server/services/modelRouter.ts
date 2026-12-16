@@ -1,9 +1,7 @@
-export const MODELS = {
-  reasoning: 'deepseek/deepseek-r1',
-  multimodal: 'google/gemini-3-flash',
-  fallback: 'meta-llama/llama-3-70b-medical',
-  multilingual: 'qwen/qwen-2.5-medical-72b',
-} as const;
+import { DEFAULT_MODELS, type ModelConfig } from '../config/models.js';
+
+// Compatibility alias for callers using the default role map.
+export const MODELS = DEFAULT_MODELS;
 
 export interface MedicalTask {
   symptoms: string[];
@@ -24,9 +22,9 @@ const points = (t: MedicalTask) =>
 
 export const complexityScore = (t: MedicalTask) => points(t) / 100;
 
-export function selectOptimalModel(t: MedicalTask): string {
+export function selectOptimalModel(t: MedicalTask, models: ModelConfig = DEFAULT_MODELS): string {
   const lang = t.language.trim().toLowerCase();
-  if (lang !== 'english' && lang !== 'en') return MODELS.multilingual;
-  if (t.hasImages) return MODELS.multimodal;
-  return t.urgencyLevel === 'emergency' || points(t) > 70 ? MODELS.reasoning : MODELS.fallback;
+  if (lang !== 'english' && lang !== 'en') return models.multilingual;
+  if (t.hasImages) return models.multimodal;
+  return t.urgencyLevel === 'emergency' || points(t) > 70 ? models.reasoning : models.fallback;
 }

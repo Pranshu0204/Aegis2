@@ -4,6 +4,7 @@ import { createApp } from '../src/server/app.js';
 import { DISCLAIMER } from '../src/server/config/disclaimer.js';
 import type { ChatClient } from '../src/server/services/openrouter.js';
 import type { LogEntry } from '../src/server/types/modules.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../src/server/config/models.js';
 
 const TOKEN = 'test-token-0123456789-0123456789-ab';
 const auth = { Authorization: `Bearer ${TOKEN}` };
@@ -21,11 +22,11 @@ const good = {
   language: 'English',
 };
 
-function make(handler: () => unknown) {
+function make(handler: (model: string) => unknown, models?: ModelConfig) {
   const logs: LogEntry[] = [];
-  const create = vi.fn(async () => handler());
+  const create = vi.fn(async (body: { model: string }) => handler(body.model));
   const client = { chat: { completions: { create } } } as unknown as ChatClient;
-  const app = createApp({ authToken: TOKEN, client, log: (e) => logs.push(e) });
+  const app = createApp({ authToken: TOKEN, client, models, log: (e) => logs.push(e) });
   return { app, logs, create };
 }
 const reply = (o: unknown) => ({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
@@ -37,7 +38,19 @@ describe('POST /api/v1/intake', () => {
     expect(res.status).toBe(200);
     expect(res.body.record.medications[0].name).toBe('aspirin');
     expect(res.body.disclaimer).toBe(DISCLAIMER);
-    expect(logs.find((l) => l.module === 'intake')).toMatchObject({ status: 200, model: 'meta-llama/llama-3-70b-medical' });
+    expect(logs.find((l) => l.module === 'intake')).toMatchObject({ status: 200, model: DEFAULT_MODELS.fallback });
+  });
+
+  it('passes app configuration to intake and its fallback chain', async () => {
+    const models = { ...DEFAULT_MODELS, fallback: 'test/routine', reasoning: 'test/reasoning' };
+    const { app, create } = make((model) => {
+      if (model === models.fallback) throw new Error('synthetic provider failure');
+      return reply(good);
+    }, models);
+    const res = await request(app).post('/api/v1/intake').set(auth).send({ input: INPUT });
+    expect(res.status).toBe(200);
+    expect(res.body.model).toBe(models.reasoning);
+    expect(create.mock.calls.map(([body]) => body.model)).toEqual([models.fallback, models.reasoning]);
   });
 
   it('rejects ungrounded output with 502 and never returns the model text', async () => {
@@ -48,7 +61,7 @@ describe('POST /api/v1/intake', () => {
     expect(res.body.error).toBe('OUTPUT_REJECTED');
     expect(res.body.disclaimer).toBe(DISCLAIMER);
     expect(JSON.stringify(res.body)).not.toContain('penicillin');
-    expect(logs.find((l) => l.module === 'intake')?.model).toBe('meta-llama/llama-3-70b-medical');
+    expect(logs.find((l) => l.module === 'intake')?.model).toBe(DEFAULT_MODELS.fallback);
   });
 
   it('503s with the disclaimer when every provider fails', async () => {

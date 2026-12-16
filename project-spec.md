@@ -3,7 +3,7 @@
 ## Part 1: Product Requirements Document (PRD)
 
 ### 1. Executive Summary & Problem Statement
-Current medical AI tools operate largely as black-box systems with high hallucination rates (10–30%) and static knowledge bases. AEGIS delivers an explainable, auditable clinical copilot targeting a hallucination rate under 2% through multi-layer verification, chain-of-thought transparency, and clinical rule checks.
+AEGIS aims to rebuild a separate clinical-copilot reference app with backend ownership, source-linked explanations and evaluated verification layers. This document states product requirements and planned systems, not achieved clinical performance. Current implementation and evidence are recorded in [project status](project-status.md) and [the Phase 1 baseline](docs/phase-1-baseline.md).
 
 ### 2. User Personas
 - **Emergency Clinician:** Requires rapid triage priority categorization (ESI 1–5), red-flag alerts, and verifiable differential diagnoses with reasoning traces.
@@ -12,7 +12,10 @@ Current medical AI tools operate largely as black-box systems with high hallucin
 
 ### 3. Functional Scope & Feature Modules
 
-#### Baseline Modules (Feature Parity with Legacy Prototype)
+#### Target modules (parity pending reference-app source)
+
+The separate reference app, original prompts and schemas have not been supplied. The following scope is provisional until compared with that source. Only Intake and Triage have implementations here; four other module routes return `501`.
+
 1. **Triage Module:** Computes triage priority, urgency scoring, differential diagnosis, and red flags.
 2. **Discharge Module:** Generates patient discharge instructions, follow-up schedules, and medication regimens.
 3. **Intake Module:** Structured EHR extraction, chief complaint parsing, and clinical history synthesis.
@@ -21,85 +24,49 @@ Current medical AI tools operate largely as black-box systems with high hallucin
 6. **Live Voice Assistant:** Low-latency conversational audio streaming for hands-free clinical use.
 
 #### Multi-Audience Output Delivery
-Every explanation must be adaptable into three formats:
-- \`clinician\`: Full differential, reasoning steps, confidence intervals, and ontology references.
-- \`patient\`: Plain-language summaries, action items, and next steps.
-- \`technical\`: Full CoT trace, decision graphs, and execution metadata.
+The earlier PRD proposes the following formats. The reviewed project brief instead names clinician/patient/caregiver. Resolve that audience conflict before implementing a formatter; none exists yet:
+
+- `clinician`: Full differential, reasoning steps, confidence intervals, and ontology references.
+- `patient`: Plain-language summaries, action items, and next steps.
+- `technical`: Execution metadata and source-linked explanations, if this audience is retained.
 
 ### 4. Implementation Phasing
-- **Phase 1 (MVP — Option A):** Build backend API Gateway, route models via OpenRouter, maintain feature parity across all 6 modules, implement Hallucination Mitigation Layers 1–3, and enforce edge security.
-- **Phase 2 (Trust & Persistence):** Formulate PHI persistence policies, stand up Neo4j Patient-Centric Knowledge Graph (PCKG), and integrate Layers 4–5 (Self-Critique & HITL review queue).
-- **Phase 3 (Continuous Learning — Option B Track):** PhysioNet DUA / MIMIC-III database acquisition, structured clinician feedback aggregation, and auto-regressive fine-tuning loops.
+- **Phase 1 (MVP — Option A):** Backend ownership, six-module/client parity, verification Layers 1–3, degraded UX, source/rationale displays, audience formatting, consent, structured feedback, automated checks, edge security, monitoring, accessibility and staging. The foundation does not complete these requirements.
+- **Later trust/persistence track:** Verification Layers 4–5 and a patient knowledge graph, gated on an explicit persistence/consent decision. These are outside Phase 1 prerequisites.
+- **Later training track (Option B):** MIMIC/CITI/DUA and hospital IRB work as applicable, plus evaluated fine-tuning/continuous learning. Phase 1 feedback collection is a prerequisite for later learning, not permission to train on feedback.
 
 ---
 
 ## Part 2: Engineering Design Document (EDD)
 
-### 1. Model Strategy & Selection
-- **Primary Reasoning Model:** \`deepseek/deepseek-r1\` via OpenRouter (\$0.14/1M tokens, 671B MoE with 37B active parameters, native clinical chain-of-thought).
-- **Multimodal & Voice Model:** \`google/gemini-3-flash\` or \`medgemini-2.5\` for imaging, real-time audio in/out, and low-latency interaction.
-- **Cost-Optimized Fallback:** \`meta-llama/llama-3-70b-medical\` (\$0.30/1M tokens) for non-critical tasks.
-- **Multilingual Model:** \`qwen/qwen-2.5-medical-72b\` for non-English clinical QA (9 supported languages).
+### 1. Current model configuration
 
-### 2. Model Router Architecture
-\`\`\`typescript
-interface MedicalTask {
-  symptoms: string[];
-  hasImages: boolean;
-  hasLabResults: boolean;
-  urgencyLevel: 'routine' | 'urgent' | 'emergency';
-  comorbidities: string[];
-  hasRedFlags: boolean;
-  language: string;
-}
+The shared role map in `src/server/config/models.ts` replaces the earlier illustrative model IDs and price claims:
 
-function selectOptimalModel(task: MedicalTask): string {
-  if (task.language !== 'English') return 'qwen/qwen-2.5-medical-72b';
-  if (task.hasImages) return 'google/gemini-3-flash';
-  
-  const complexityScore = 
-    Math.min(task.symptoms.length * 0.1, 0.3) +
-    (task.hasLabResults ? 0.2 : 0) +
-    (task.comorbidities.length > 2 ? 0.2 : 0) +
-    (task.hasRedFlags ? 0.3 : 0);
+| Role | Environment variable | Provisional default |
+| --- | --- | --- |
+| Reasoning | `OPENROUTER_MODEL_REASONING` | `deepseek/deepseek-r1-0528` |
+| Fallback | `OPENROUTER_MODEL_FALLBACK` | `google/gemini-3-flash-preview` |
+| Multilingual | `OPENROUTER_MODEL_MULTILINGUAL` | `google/gemini-3-flash-preview` |
+| Multimodal | `OPENROUTER_MODEL_MULTIMODAL` | `google/gemini-3-flash-preview` |
 
-  const isCritical = task.urgencyLevel === 'emergency' || complexityScore > 0.7;
-  return isCritical ? 'deepseek/deepseek-r1' : 'meta-llama/llama-3-70b-medical';
-}
-\`\`\`
+Roles may share an ID. Omit an override to use its default; explicitly blank IDs fail configuration validation. All router and fallback paths use this map. Model choice remains provisional pending account/inference checks and task-specific evaluation. A model role does not implement image/audio input or real-time voice.
 
-### 3. OpenRouter Resilience Wrapper
-\`\`\`typescript
-import OpenAI from 'openai';
+### 2. Implemented routing and resilience
 
-const openrouter = new OpenAI({
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY,
-  defaultHeaders: {
-    "HTTP-Referer": process.env.SITE_URL,
-    "X-Title": "AEGIS Medical AI",
-  }
-});
+`services/modelRouter.ts` selects the multilingual role for a non-English/non-`en` task, the multimodal role for an image-marked task, and the reasoning role for emergency/high-complexity tasks; otherwise it selects fallback. Complexity uses integer points for the strict greater-than-0.7 boundary. Current HTTP module inputs are text; wider modalities need separate contracts.
 
-export async function callWithFallback(prompt: string, primaryModel: string, options: any) {
-  const models = [primaryModel, 'deepseek/deepseek-r1', 'meta-llama/llama-3-70b-medical', 'google/gemini-3-flash'];
-  for (const model of models) {
-    try {
-      return await openrouter.chat.completions.create({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        ...options
-      });
-    } catch (err) {
-      console.warn(\`Model \${model} failed, engaging fallback...\`);
-    }
-  }
-  throw new Error('All model providers failed.');
-}
-\`\`\`
+`services/openrouter.ts` uses the OpenAI SDK with retries disabled, a deduplicated fallback sequence and role-dependent deadlines. Its 5-second standard and 60-second reasoning attempt limits share a 70-second API-request budget. The operator-only `check:models` command makes an unauthenticated public metadata GET; it does not gate startup or requests. The opt-in `test:live` script requires a key, explicit paid-request authorization and a 1–12 SDK-attempt limit. See [README](README.md) for setup and limitations. Paid inference has not been run.
 
-### 4. Non-Functional Requirements & Success Metrics
-- **Response Latency:** Average response time < 3.0 seconds.
-- **Uptime:** > 99.0%.
-- **Hallucination Rate:** < 5% during Phase 1 (targeting < 2% upon Phase 2 completion).
-- **Vulnerabilities:** 0 critical or high security issues.
+### 3. Phase 1 acceptance targets
+
+These are unverified targets from the revised brief, not results of software tests or a catalog lookup. Define evaluation sets, denominators and observation windows before claiming them:
+
+- Six-module parity on infrastructure the team controls, reviewed against the missing reference source.
+- Zero secrets in client-shipped bundles, checked after a frontend exists.
+- Average response time below 3.0 seconds under a defined workload.
+- Uptime above 99.0% over a defined observation window.
+- Hallucination rate below 5% on a clinician-reviewed evaluation set.
+- No critical or high security findings after scoped review.
+
+The under-2% hallucination aspiration belongs to later verification work. MIMIC diagnostic accuracy is not a revised Phase 1 gate. Current input-quote checks are not guideline retrieval, red-flag rules need clinician review, and no clinical accuracy or HIPAA-compliance claim is made.

@@ -6,6 +6,7 @@ import { defaultLog, requestLogger } from './middleware/requestLogger.js';
 import { makeModuleHandler } from './controllers/moduleController.js';
 import type { ChatClient } from './services/openrouter.js';
 import { DISCLAIMER } from './config/disclaimer.js';
+import type { ModelConfig } from './config/models.js';
 import { MODULES, type ClinicalModule, type LogEntry } from './types/modules.js';
 
 export interface AppOptions {
@@ -13,6 +14,7 @@ export interface AppOptions {
   log?: (e: LogEntry) => void;
   rateLimitMax?: number;
   client?: ChatClient;
+  models?: ModelConfig;
   maxInFlight?: number;
 }
 
@@ -35,7 +37,7 @@ const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     .json({ error: status === 413 ? 'PAYLOAD_TOO_LARGE' : status === 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST', disclaimer: DISCLAIMER });
 };
 
-export function createApp({ authToken, log = defaultLog, rateLimitMax = 100, client, maxInFlight }: AppOptions) {
+export function createApp({ authToken, log = defaultLog, rateLimitMax = 100, client, models, maxInFlight }: AppOptions) {
   const auth = bearerAuth(authToken);
   const app = express();
   app.disable('x-powered-by');
@@ -57,7 +59,7 @@ export function createApp({ authToken, log = defaultLog, rateLimitMax = 100, cli
   });
 
   app.use('/api', noStore, authFailureLimiter, auth);
-  app.post('/api/v1/:module', knownModule, express.json({ limit: '100kb' }), makeModuleHandler({ client, maxInFlight }));
+  app.post('/api/v1/:module', knownModule, express.json({ limit: '100kb' }), makeModuleHandler({ client, models, maxInFlight }));
 
   app.use(errorHandler);
   return app;

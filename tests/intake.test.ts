@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { runIntake, parseIntakeOutput, IntakeRejectedError, INTAKE_SYSTEM_PROMPT } from '../src/server/services/intake.js';
 import { intakeRecordSchema } from '../src/server/types/intake.js';
 import type { ChatClient } from '../src/server/services/openrouter.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../src/server/config/models.js';
 
 const INPUT = 'Pt reports chest pain for 2 days.\nTakes aspirin 81 mg daily. No known allergies.';
 const ctx = { assertion: 'present', experiencer: 'patient' } as const;
@@ -158,7 +159,7 @@ describe('runIntake', () => {
     const { client } = clientReturning(JSON.stringify(record()));
     const r = await runIntake(client, INPUT);
     expect(r.record.medications[0]?.name).toBe('aspirin');
-    expect(r.model).toBe('meta-llama/llama-3-70b-medical');
+    expect(r.model).toBe(DEFAULT_MODELS.fallback);
     expect(r.record.possible_omissions).toEqual(['allergies']);
   });
 
@@ -196,9 +197,19 @@ describe('runIntake', () => {
   });
 
   it('routes non-English input to the multilingual model', async () => {
+    const models = { ...DEFAULT_MODELS, multilingual: 'test/multilingual' };
     const { client, create } = clientReturning(JSON.stringify(record({ language: 'Spanish' })));
-    await runIntake(client, INPUT, 'Spanish').catch(() => {});
-    expect(create.mock.calls[0]![0].model).toBe('qwen/qwen-2.5-medical-72b');
+    await runIntake(client, INPUT, 'Spanish', {}, models);
+    expect(create.mock.calls[0]![0].model).toBe(models.multilingual);
+  });
+
+  it('uses injected routine and reasoning models throughout an intake fallback', async () => {
+    const models: ModelConfig = { ...DEFAULT_MODELS, fallback: 'test/routine', reasoning: 'test/reasoning' };
+    const { client, create } = clientReturning(JSON.stringify(record()));
+    create.mockImplementationOnce(async () => { throw new Error('synthetic provider failure'); });
+    const result = await runIntake(client, INPUT, 'English', {}, models);
+    expect(create.mock.calls.map(([body]) => body.model)).toEqual([models.fallback, models.reasoning]);
+    expect(result.model).toBe(models.reasoning);
   });
 
   it('rejects ungrounded model output and records which model produced it', async () => {
@@ -207,6 +218,6 @@ describe('runIntake', () => {
     const err = await runIntake(client, INPUT).catch((e) => e);
     expect(err).toBeInstanceOf(IntakeRejectedError);
     expect(err.reason).toBe('QUOTE_NOT_FOUND');
-    expect(err.model).toBe('meta-llama/llama-3-70b-medical');
+    expect(err.model).toBe(DEFAULT_MODELS.fallback);
   });
 });

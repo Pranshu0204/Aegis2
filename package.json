@@ -7,7 +7,9 @@
     "dev:server": "tsx watch src/server/index.ts",
     "start:server": "tsx src/server/index.ts",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:models": "tsx scripts/check-models.ts",
+    "test:live": "tsx scripts/smoke-openrouter.ts"
   },
   "engines": {
     "node": ">=20"

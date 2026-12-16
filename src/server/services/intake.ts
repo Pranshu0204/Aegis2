@@ -4,6 +4,7 @@ import { selectOptimalModel } from './modelRouter.js';
 import { collectItems, intakeRecordSchema, type IntakeRecord } from '../types/intake.js';
 import { assertionMatches, checkVital, detectOmissions, type VitalName, type VitalValue } from './clinicalChecks.js';
 import { canon, escapeAngles, extractJson, groundingCheck, norm } from './textUtils.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../config/models.js';
 
 export type RejectReason =
   | 'INVALID_JSON'
@@ -69,7 +70,7 @@ export function parseIntakeOutput(raw: string, input: string): IntakeRecord {
   return parsed.data;
 }
 
-export async function runIntake(client: ChatClient, input: string, language = 'English', ctx: CallCtx = {}) {
+export async function runIntake(client: ChatClient, input: string, language = 'English', ctx: CallCtx = {}, models: ModelConfig = DEFAULT_MODELS) {
   const model = selectOptimalModel({
     symptoms: [],
     hasImages: false,
@@ -78,9 +79,10 @@ export async function runIntake(client: ChatClient, input: string, language = 'E
     comorbidities: [],
     hasRedFlags: false,
     language,
-  });
+  }, models);
   const { model: used, completion } = await callWithFallback(client, {
     model,
+    models,
     system: INTAKE_SYSTEM_PROMPT,
     prompt: `<clinical_text>\n${escapeAngles(canon(input))}\n</clinical_text>`,
     maxTokens: MAX_OUTPUT_TOKENS,

@@ -1,5 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
-import { callWithFallback, createOpenRouterClient, AllProvidersFailedError, type ChatClient } from '../src/server/services/openrouter.js';
+import { callWithFallback, createOpenRouterClient, defaultTimeoutMs, AllProvidersFailedError, type ChatClient } from '../src/server/services/openrouter.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../src/server/config/models.js';
+
+const configured: ModelConfig = {
+  reasoning: 'example/reasoning',
+  multimodal: 'example/vision',
+  fallback: 'example/routine',
+  multilingual: 'example/language',
+};
 
 const ok = (model: string) => ({ id: 'x', model, choices: [{ message: { role: 'assistant', content: 'hi' } }] });
 
@@ -28,8 +36,8 @@ describe('callWithFallback', () => {
       if (m === 'primary/m') throw Object.assign(new Error('boom'), { status: 503 });
       return ok(m);
     });
-    const r = await callWithFallback(client, { prompt: 'p', model: 'primary/m' });
-    expect(r.model).toBe('deepseek/deepseek-r1');
+    const r = await callWithFallback(client, { prompt: 'p', model: 'primary/m', models: configured });
+    expect(r.model).toBe(configured.reasoning);
     expect(create).toHaveBeenCalledTimes(2);
   });
 
@@ -37,17 +45,53 @@ describe('callWithFallback', () => {
     const { client, create } = fake(() => {
       throw new Error('down');
     });
-    await expect(callWithFallback(client, { prompt: 'p', model: 'deepseek/deepseek-r1' })).rejects.toThrow();
+    await expect(callWithFallback(client, { prompt: 'p', model: configured.reasoning, models: configured })).rejects.toThrow();
     const models = create.mock.calls.map((c) => c[0].model);
     expect(new Set(models).size).toBe(models.length);
-    expect(models).toHaveLength(3);
+    expect(models).toEqual([configured.reasoning, configured.fallback, configured.multimodal]);
+  });
+
+  it('deduplicates the defaults shared across multiple roles', async () => {
+    const { client, create } = fake(() => {
+      throw new Error('down');
+    });
+    await expect(callWithFallback(client, { prompt: 'p', model: DEFAULT_MODELS.fallback })).rejects.toBeInstanceOf(AllProvidersFailedError);
+    expect(create.mock.calls.map((c) => c[0].model)).toEqual([DEFAULT_MODELS.fallback, DEFAULT_MODELS.reasoning]);
+  });
+
+  it('uses an explicit fallback list without adding the configured default chain', async () => {
+    const { client, create } = fake((model) => {
+      if (model === 'primary/m') throw new Error('down');
+      return ok(model);
+    });
+    const result = await callWithFallback(client, {
+      prompt: 'p',
+      model: 'primary/m',
+      models: configured,
+      fallbacks: ['example/override'],
+    });
+    expect(result.model).toBe('example/override');
+    expect(create.mock.calls.map((c) => c[0].model)).toEqual(['primary/m', 'example/override']);
+  });
+
+  it('makes only the primary attempt when fallbacks are explicitly disabled', async () => {
+    const { client, create } = fake(() => {
+      throw new Error('down');
+    });
+    await expect(callWithFallback(client, {
+      prompt: 'p',
+      model: 'primary/m',
+      models: configured,
+      fallbacks: [],
+    })).rejects.toBeInstanceOf(AllProvidersFailedError);
+    expect(create.mock.calls.map((c) => c[0].model)).toEqual(['primary/m']);
   });
 
   it('throws AllProvidersFailedError with attempts after every model fails', async () => {
     const { client } = fake(() => {
       throw Object.assign(new Error('x'), { status: 429, name: 'RateLimitError' });
     });
-    const err = await callWithFallback(client, { prompt: 'p', model: 'a/b' }).catch((e) => e);
+    const err = await callWithFallback(client, { prompt: 'p', model: 'a/b', models: configured }).catch((e) => e);
     expect(err).toBeInstanceOf(AllProvidersFailedError);
     expect(err.attempts).toHaveLength(4);
     expect(err.attempts[0]).toEqual({ model: 'a/b', name: 'RateLimitError', status: 429 });
@@ -62,19 +106,26 @@ describe('callWithFallback', () => {
   it('gives reasoning models a long timeout and standard models the 5s budget', async () => {
     const spy = vi.spyOn(AbortSignal, 'timeout');
     const { client } = fake((m) => {
-      if (m !== 'google/gemini-3-flash') throw new Error('down');
+      if (m !== configured.multimodal) throw new Error('down');
       return ok(m);
     });
-    await callWithFallback(client, { prompt: 'p', model: 'meta-llama/llama-3-70b-medical' });
+    await callWithFallback(client, { prompt: 'p', model: configured.fallback, models: configured });
     const used = spy.mock.calls.map((c) => c[0]);
     spy.mockRestore();
     expect(used).toEqual([5_000, 60_000, 5_000]);
   });
 
+  it('uses the configured reasoning role when determining timeouts', () => {
+    expect(defaultTimeoutMs(configured.reasoning, configured)).toBe(60_000);
+    expect(defaultTimeoutMs(configured.fallback, configured)).toBe(5_000);
+    expect(defaultTimeoutMs(DEFAULT_MODELS.reasoning, configured)).toBe(5_000);
+    expect(defaultTimeoutMs(DEFAULT_MODELS.reasoning)).toBe(60_000);
+  });
+
   it('lets an explicit timeoutMs override the per-model default', async () => {
     const spy = vi.spyOn(AbortSignal, 'timeout');
     const { client } = fake((m) => ok(m));
-    await callWithFallback(client, { prompt: 'p', model: 'deepseek/deepseek-r1', timeoutMs: 1234 });
+    await callWithFallback(client, { prompt: 'p', model: configured.reasoning, models: configured, timeoutMs: 1234 });
     const used = spy.mock.calls.map((c) => c[0]);
     spy.mockRestore();
     expect(used).toEqual([1234]);
@@ -90,7 +141,7 @@ describe('callWithFallback', () => {
   it('clamps each attempt timeout to the time left in the request budget', async () => {
     const spy = vi.spyOn(AbortSignal, 'timeout');
     const { client } = fake((m) => ok(m));
-    await callWithFallback(client, { prompt: 'p', model: 'deepseek/deepseek-r1', deadline: Date.now() + 2000 });
+    await callWithFallback(client, { prompt: 'p', model: configured.reasoning, models: configured, deadline: Date.now() + 2000 });
     const used = spy.mock.calls.map((c) => c[0]);
     spy.mockRestore();
     expect(used[0]).toBeLessThanOrEqual(2000);

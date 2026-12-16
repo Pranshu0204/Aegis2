@@ -5,6 +5,7 @@ import { runIntake } from './intake.js';
 import { collectRedFlags, esiFloor, modelRedFlags, type RedFlag } from './redFlags.js';
 import { canon, escapeAngles, extractJson, groundingCheck } from './textUtils.js';
 import { triageOutputSchema, type TriageOutput } from '../types/triage.js';
+import { DEFAULT_MODELS, type ModelConfig } from '../config/models.js';
 
 export type TriageRejectReason = 'INVALID_JSON' | 'SCHEMA' | 'QUOTE_NOT_FOUND' | 'OVERREACH';
 
@@ -49,8 +50,8 @@ export function parseTriageOutput(raw: string, input: string): TriageOutput {
   return parsed.data;
 }
 
-export async function runTriage(client: ChatClient, input: string, language = 'English', ctx: CallCtx = {}, ageYears?: number) {
-  const { record, model: intakeModel } = await runIntake(client, input, language, ctx);
+export async function runTriage(client: ChatClient, input: string, language = 'English', ctx: CallCtx = {}, ageYears?: number, models: ModelConfig = DEFAULT_MODELS) {
+  const { record, model: intakeModel } = await runIntake(client, input, language, ctx, models);
 
   const red_flags = collectRedFlags(input, record.vitals, ageYears, modelRedFlags(record));
   const floor = esiFloor(red_flags);
@@ -70,7 +71,8 @@ export async function runTriage(client: ChatClient, input: string, language = 'E
   try {
     const flagData = red_flags.map(({ id, label, severity, source, quote }) => ({ id, label, severity, source, quote }));
     const { model, completion } = await callWithFallback(client, {
-      model: selectOptimalModel(task),
+      model: selectOptimalModel(task, models),
+      models,
       system: TRIAGE_SYSTEM_PROMPT,
       prompt: [
         `<clinical_text>\n${escapeAngles(canon(input))}\n</clinical_text>`,
