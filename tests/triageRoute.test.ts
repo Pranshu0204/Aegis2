@@ -34,12 +34,17 @@ function make(handler: (isIntake: boolean) => unknown) {
   const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, log: (e) => logs.push(e) });
   return { app, logs };
 }
+function makeWithSpy() {
+  const create = vi.fn(async () => reply(intake));
+  const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, log: () => {} });
+  return { app, create };
+}
 const reply = (o: unknown) => ({ choices: [{ message: { role: 'assistant', content: JSON.stringify(o) } }] });
 
 describe('POST /api/v1/triage', () => {
   it('returns the triage result with floor applied, disclaimer, and the triage model logged', async () => {
     const { app, logs } = make((isIntake) => reply(isIntake ? intake : triage(4)));
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(200);
     expect(res.body.triage).toMatchObject({ esi_level: 2, model_esi_level: 4, esi_floor_applied: true, guideline_grounding: 'unavailable' });
     expect(res.body.disclaimer).toBe(DISCLAIMER);
@@ -50,7 +55,7 @@ describe('POST /api/v1/triage', () => {
     const { app } = make(() => {
       throw new Error('down');
     });
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(503);
     expect(res.body.error).toBe('AI_UNAVAILABLE');
     expect(res.body.degraded.esi_floor).toBe(2);
@@ -62,7 +67,7 @@ describe('POST /api/v1/triage', () => {
   it('returns deterministic red flags when the model output is rejected (502)', async () => {
     const bad = { ...triage(3), rationale: [{ statement: 'x', source_quote: 'fabricated quote' }] };
     const { app } = make((isIntake) => reply(isIntake ? intake : bad));
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(502);
     expect(res.body.error).toBe('OUTPUT_REJECTED');
     expect(res.body.degraded.esi_floor).toBe(2);
@@ -71,7 +76,7 @@ describe('POST /api/v1/triage', () => {
 
   it('still returns deterministic red flags when no provider is configured', async () => {
     const app = createApp({ authToken: TOKEN, log: () => {} });
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(503);
     expect(res.body.error).toBe('PROVIDER_NOT_CONFIGURED');
     expect(res.body.degraded.red_flags).toHaveLength(1);
@@ -82,7 +87,7 @@ describe('POST /api/v1/triage', () => {
     const withVital = { ...intake, vitals: { ...intake.vitals, spo2: { value: 88, unit: '%', source_quote: 'SpO2 88%' } } };
     const bad = { ...triage(3), rationale: [{ statement: 'x', source_quote: 'fabricated quote' }] };
     const { app } = make((isIntake) => reply(isIntake ? withVital : bad));
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input, age_years: 40 });
     expect(res.status).toBe(502);
     expect(res.body.degraded.red_flags.map((f: { id: string }) => f.id)).toEqual(expect.arrayContaining(['chest_pain', 'vital_spo2']));
   });
@@ -90,7 +95,7 @@ describe('POST /api/v1/triage', () => {
   it('keeps the red-flag screen on an unexpected internal error', async () => {
     const create = vi.fn(async () => undefined);
     const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, log: () => {} });
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(res.status).toBe(500);
     expect(res.body.error).toBe('INTERNAL_ERROR');
     expect(res.body.degraded.esi_floor).toBe(2);
@@ -105,9 +110,9 @@ describe('POST /api/v1/triage', () => {
       return reply(intake);
     });
     const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, maxInFlight: 1, log: () => {} });
-    const first = request(app).post('/api/v1/triage').set(auth).send({ input: INPUT }).then((r) => r);
+    const first = request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 }).then((r) => r);
     await vi.waitFor(() => expect(create).toHaveBeenCalled());
-    const second = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    const second = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(second.status).toBe(503);
     expect(second.body.error).toBe('BUSY');
     expect(second.headers['retry-after']).toBeDefined();
@@ -123,7 +128,7 @@ describe('POST /api/v1/triage', () => {
     });
     const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, maxInFlight: 1, log: () => {} });
     for (let i = 0; i < 3; i++) {
-      const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+      const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
       expect(res.body.error).toBe('AI_UNAVAILABLE');
     }
   });
@@ -131,25 +136,27 @@ describe('POST /api/v1/triage', () => {
   it('gives every upstream call an abort signal and a request deadline', async () => {
     const create = vi.fn(async (_b: unknown, _o?: { signal?: AbortSignal }) => reply(intake));
     const app = createApp({ authToken: TOKEN, client: { chat: { completions: { create } } } as unknown as ChatClient, log: () => {} });
-    await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT });
+    await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: 40 });
     expect(create.mock.calls.length).toBeGreaterThan(0);
     for (const c of create.mock.calls) expect(c[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('validates age_years', async () => {
-    const app = createApp({ authToken: TOKEN, log: () => {} });
-    for (const age of [-1, 121, 'x']) {
+  it('requires a valid age_years and never calls a model without it', async () => {
+    const { app, create } = makeWithSpy();
+    for (const age of [undefined, null, -1, 121, 'x']) {
       const res = await request(app).post('/api/v1/triage').set(auth).send({ input: INPUT, age_years: age });
       expect(res.status).toBe(400);
       expect(res.body.fields).toContain('age_years');
+      expect(res.body.disclaimer).toBe(DISCLAIMER);
     }
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('degraded block uses text-parsed vitals, the ESI 1 rules, and the supplied age', async () => {
     const app = createApp({ authToken: TOKEN, log: () => {} });
-    const ill = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Hard to wake. SpO2 86%.' });
+    const ill = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Hard to wake. SpO2 86%.', age_years: 40 });
     expect(ill.body.degraded.esi_floor).toBe(1);
-    const adult = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Cough. HR 150 bpm.' });
+    const adult = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Cough. HR 150 bpm.', age_years: 40 });
     expect(adult.body.degraded.esi_floor).toBe(2);
     const infant = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Cough. HR 150 bpm.', age_years: 0.5 });
     expect(infant.body.degraded.esi_floor).toBeNull();
@@ -157,7 +164,7 @@ describe('POST /api/v1/triage', () => {
 
   it('degraded block is empty (no floor) for text without red flags', async () => {
     const app = createApp({ authToken: TOKEN, log: () => {} });
-    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Cough for two days.' });
+    const res = await request(app).post('/api/v1/triage').set(auth).send({ input: 'Cough for two days.', age_years: 40 });
     expect(res.body.degraded).toMatchObject({ red_flags: [], esi_floor: null });
   });
 });

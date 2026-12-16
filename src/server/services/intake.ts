@@ -3,7 +3,7 @@ import { callWithFallback, type CallCtx, type ChatClient } from './openrouter.js
 import { selectOptimalModel } from './modelRouter.js';
 import { collectItems, intakeRecordSchema, type IntakeRecord } from '../types/intake.js';
 import { assertionMatches, checkVital, detectOmissions, type VitalName, type VitalValue } from './clinicalChecks.js';
-import { canon, escapeAngles, extractJson, groundingCheck, norm } from './textUtils.js';
+import { canon, escapeAngles, extractJson, groundingCheck, norm, valueInQuote } from './textUtils.js';
 
 export type RejectReason =
   | 'INVALID_JSON'
@@ -48,10 +48,11 @@ export function parseIntakeOutput(raw: string, input: string): IntakeRecord {
   const items = collectItems(parsed.data);
   if (!items.every(({ quote }) => grounded(quote))) throw new IntakeRejectedError('QUOTE_NOT_FOUND');
 
-  // A real quote is not enough: each extracted value must appear in its own quote (blocks "81 mg" -> "810 mg").
-  const valuesGrounded = items.every(({ quote, values }) =>
-    values.every((v) => v === null || norm(quote).toLowerCase().includes(norm(v).toLowerCase())),
-  );
+  // A real quote is not enough: each extracted value must appear in its own quote, as whole tokens
+  // (blocks "81 mg" -> "810 mg" and "81 mg" -> "1 mg"; a frequency keeps its qualifier: "twice daily" is not "daily").
+  const valuesGrounded =
+    items.every(({ quote, values }) => values.every((v) => v === null || valueInQuote(v, quote))) &&
+    parsed.data.medications.every((m) => m.frequency === null || valueInQuote(m.frequency, m.source_quote, true));
   if (!valuesGrounded) throw new IntakeRejectedError('VALUE_NOT_IN_QUOTE');
 
   for (const [name, v] of Object.entries(parsed.data.vitals) as [VitalName, VitalValue | null][]) {

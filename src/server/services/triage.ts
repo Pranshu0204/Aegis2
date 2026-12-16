@@ -49,7 +49,7 @@ export function parseTriageOutput(raw: string, input: string): TriageOutput {
   return parsed.data;
 }
 
-export async function runTriage(client: ChatClient, input: string, language = 'English', ctx: CallCtx = {}, ageYears?: number) {
+export async function runTriage(client: ChatClient, input: string, ageYears: number, language = 'English', ctx: CallCtx = {}) {
   const { record, model: intakeModel } = await runIntake(client, input, language, ctx);
 
   const red_flags = collectRedFlags(input, record.vitals, ageYears, modelRedFlags(record));
@@ -76,7 +76,7 @@ export async function runTriage(client: ChatClient, input: string, language = 'E
         `<clinical_text>\n${escapeAngles(canon(input))}\n</clinical_text>`,
         `<structured_record>\n${escapeAngles(JSON.stringify(record))}\n</structured_record>`,
         `<detected_red_flags>\n${escapeAngles(JSON.stringify(flagData))}\n</detected_red_flags>`,
-        ageYears !== undefined ? `Patient age (years): ${ageYears}` : 'Patient age: not provided (adult ranges assumed).',
+        `Patient age (years): ${ageYears}`,
         floor !== null ? `Urgency floor: esi_level must be ESI ${floor} or more urgent.` : 'No urgency floor.',
       ].join('\n'),
       maxTokens: MAX_OUTPUT_TOKENS,
@@ -99,7 +99,7 @@ export async function runTriage(client: ChatClient, input: string, language = 'E
         model_esi_level: out.esi_level,
         esi_floor: floor,
         esi_floor_applied: esi_level !== out.esi_level,
-        age_years: ageYears ?? null,
+        age_years: ageYears,
         red_flags,
         rationale: out.rationale,
         differential: out.differential,
