@@ -1,7 +1,7 @@
 # AEGIS: context and architecture
 
 > Status as of 2026-12-17: Express API gateway with Intake, Triage and Discharge modules built (Discharge
-> uncommitted, local only). Caregiver, Chatbot and Voice return 501. No client app, retrieval (Node 2),
+> on branch `feat/1-discharge-grounding`, #1, not yet merged). Caregiver, Chatbot and Voice return 501. No client app, retrieval (Node 2),
 > database or Cloudflare Worker yet. Status and priorities: `project-status.md`. Rules: `AGENTS.md`.
 
 This doc holds orientation and structure, and changes rarely. §1–7 describe what is **built**. §8 is the **target design** from the spec, mostly unbuilt.
@@ -35,8 +35,8 @@ This doc holds orientation and structure, and changes rarely. §1–7 describe w
      from the AI + the model's mentions, `services/redFlags.ts`) → `esiFloor` → model call →
      `parseTriageOutput` (quotes, no diagnosis-confirming wording) → the server applies the ESI floor over the model's level.
    - **Discharge** (`services/discharge.ts`): model call → `parseDischargeOutput` (whole-token value-in-quote,
-     the medication action checked against its sentence (sentence-level, not per drug: see Known bug 2 in
-     `project-status.md`), only when `language` is English, single-item quotes) → `detectGaps` (fixed wording, from `types/discharge.ts`).
+     the medication action must be the one cue attached to that drug, and a stop cue attached to no extracted drug
+     rejects the sentence; only for English notes (declared language English and no non-English markers in the text), single-item quotes) → `detectGaps` (fixed wording, from `types/discharge.ts`).
 7. Response: `{ ...result, model, disclaimer }`. The disclaimer is a fixed server string (`config/disclaimer.ts`).
    Failures: 502 `OUTPUT_REJECTED` (reason code logged, the output itself never returned or logged),
    503 `AI_UNAVAILABLE` (all models failed). Triage failures raised in the module handler (503/502/500) carry a
@@ -94,7 +94,7 @@ No shared or mirrored contracts. The governing docs are all in this repo: `proje
 | `POST /api/v1/{caregiver,chatbot,voice}` | Bearer | 501 `NOT_IMPLEMENTED` |
 
 Request body (strict; unknown keys are rejected): `{ input: string (1–20000), language?: string (1–40), age_years: number (0–120) }`.
-`age_years` is **required** in the uncommitted Step 2 change. Committed code on `main` still has it optional (adult ranges when it's missing). See `docs/decisions/step-2-discharge-decisions.md`. The Discharge route is also only in the uncommitted change. No CLI or events.
+`age_years` is **required** on branch `feat/1-discharge-grounding` (#1). Until that merges, `main` still has it optional (adult ranges when it's missing). See `docs/decisions/step-2-discharge-decisions.md`. The Discharge route is also only on that branch. No CLI or events.
 
 ## 7. Development
 `npm install`, then `cp .env.example .env` and set `GATEWAY_AUTH_TOKEN` (`openssl rand -hex 32`) and optionally

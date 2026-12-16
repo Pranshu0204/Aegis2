@@ -7,10 +7,11 @@ Chatbot, Voice) into a clinician-supervised copilot. Every clinical claim is gro
 are verified by layered hallucination checks, and secrets stay server-side. Phase 1 = Option A (hosted models via OpenRouter + RAG). See `project-spec.md`.
 
 ## Status (newest first)
+- **2026-12-17 (#1, branch `feat/1-discharge-grounding`, PR not opened):** fixed Known bugs 1–3 and 9 more issues from an adversarial healthcare review (whole-token values including fractions, decimal commas and ranges; Discharge actions must be attached to their own drug; more stop forms; non-English notes detected even when `language` isn't declared). 223 tests pass. Some phrasings are now rejected (fail closed). See `docs/decisions/fix-intake-discharge-grounding-decisions.md`.
 - **2026-12-17 (no issue):** rewrote the initial commit (`79351e7` → `3a24ea5`) to drop a co-author trailer, and moved the rules file to `AGENTS.md`; set up the docs: `AGENTS.md` rewritten as rules only, `architecture.md` reshaped
   into the context doc, this status doc, `CODING_RULES.md`, `docs/decisions/`, and per-PR `.changelog/`.
   205 tests and `tsc` pass. See `.changelog/2026-12-17-docs-bootstrap.md`.
-- **2026-10-08 (Step 2, no issue, uncommitted, local only):** Discharge module built (extractive only)
+- **2026-10-08 (Step 2, #1; committed 2026-12-17 on branch `feat/1-discharge-grounding`):** Discharge module built (extractive only)
   and `age_years` made required on every module request (**breaking change**). The healthcare review's critical findings are fixed,
   but the re-review hasn't happened. See `docs/decisions/step-2-discharge-decisions.md`.
 - **2026-10-08 (commit `3a24ea5`, no issue):** Steps 0, 8, 7, 3 and 1 landed in one commit: the gateway, the
@@ -28,8 +29,8 @@ helmet, `no-store`, metadata-only logging, localhost bind, socket timeouts.
 ### Step 7: Model router ✅ Done (2026-10-08, `3a24ea5`)
 `selectOptimalModel` per the EDD, with integer-point scoring. The model IDs haven't been checked against OpenRouter (Open question 2).
 
-### Step 3: Intake ✅ Done (2026-10-08, `3a24ea5`), with an open P0 (Known bug 1)
-Evidence-linked extraction: verbatim quotes, values checked against their quotes (substring match only: Known bug 1),
+### Step 3: Intake ✅ Done (2026-10-08, `3a24ea5`); whole-token fix on branch `feat/1-discharge-grounding` (#1)
+Evidence-linked extraction: verbatim quotes, values checked against their quotes as whole tokens,
 assertion/experiencer cross-check, unit-bearing vitals, `possible_omissions`.
 
 ### Step 1: Triage ✅ Done (2026-10-08, `3a24ea5`); clinician sign-off pending
@@ -37,16 +38,16 @@ ESI suggestion with a deterministic red-flag screen and an urgency floor (ESI 1/
 parsed from the text, and a `degraded` block on failure. The keyword list, the ESI 1 criteria and the vital thresholds in
 `services/redFlags.ts` **need clinician sign-off before any real use**. `guideline_grounding: "unavailable"` until Node 2 exists.
 
-### Step 2: Discharge (Built, uncommitted)
-Restates only the medications and follow-up that are in the notes, and flags gaps with fixed wording. Waiting on the healthcare re-review, a commit and a PR.
+### Step 2: Discharge (Built, on branch `feat/1-discharge-grounding`, #1)
+Restates only the medications and follow-up that are in the notes, and flags gaps with fixed wording. Waiting on the healthcare re-review and a PR into `main`.
 
 ### Steps 4–6: Caregiver, Chatbot, Voice (Not started)
 The routes return 501. Mapping these to Steps 4–6 is an assumption (it follows the spec's module order).
 Voice needs Gemini real-time audio and a consent disclosure.
 
 ### Hallucination mitigation layers (`docs/features/hallucination-mitigation.md`)
-- **Layer 1, grounding (Built in part):** all three modules check that each quote exists. Whole-token checks of
-  values against their quotes exist only in Discharge (Intake uses substring matching: Known bug 1). Triage's
+- **Layer 1, grounding (Built in part):** all three modules check that each quote exists. Intake and Discharge also check
+  each value against its own quote as whole tokens (the Intake fix is on the #1 branch). Triage's
   rationale statements and differential condition names are free text from the model, checked only for diagnosis-confirming wording.
   **Blocked:** grounding against guidelines and ontologies needs retrieval (Node 2), which isn't designed yet.
 - **Layer 2, confidence/uncertainty (Not started):** no logprob-based scoring.
@@ -67,10 +68,7 @@ PHI persistence policy and BAAs; the Neo4j PCKG; TimescaleDB session logs; Layer
 ## Pending backlog
 | Priority | Item | Owner/repo | Status | Blocked on |
 |---|---|---|---|---|
-| P0 | Healthcare re-review of Discharge, then commit and PR (Step 2) | Pranshu / Aegis2 | Built | Re-review |
-| P0 | Fix Intake value-in-quote substring match (Known bug 1) | Pranshu / Aegis2 | Not started | Needs a GitHub issue |
-| P0 | Fix Discharge take→stop mislabel (Known bug 2), before the Step 2 PR | Pranshu / Aegis2 | Not started | — |
-| P1 | Discharge silently uses the English path when `language` is omitted (Known bug 3) | Pranshu / Aegis2 | Not started | — |
+| P0 | Open a PR for #1 (branch `feat/1-discharge-grounding`: Discharge + grounding fixes) into `main` | Pranshu / Aegis2 | Committed, not pushed | Healthcare re-review |
 | P1 | Caregiver module (Step 4) | Pranshu / Aegis2 | Not started | — |
 | P1 | Chatbot module (Step 5) | Pranshu / Aegis2 | Not started | Grounding design (Node 2) for multi-turn |
 | P1 | Voice module (Step 6) | Pranshu / Aegis2 | Not started | Audio consent disclosure; Gemini live model choice |
@@ -107,19 +105,12 @@ PHI persistence policy and BAAs; the Neo4j PCKG; TimescaleDB session logs; Layer
 11. ~~Per-module model timeout (5s default vs. R1 latency)?~~ **Decided:** 5s for standard models, 60s for R1 (`services/openrouter.ts`; see `changelog.md`).
 
 ## Known bugs (found, not fixed)
-1. **Intake value-in-quote uses a substring match** (`src/server/services/intake.ts:52-53`): `"1 mg"` passes inside
-   the quote `"aspirin 81 mg"`, and `"5 mg"` inside `"0.5 mg"`. Discharge already uses whole-token matching
-   (`valueInQuote` in `services/discharge.ts`). Follow-up: open a GitHub issue; see `CODING_RULES.md` #2. Found 2026-12-17 while reading the code and confirmed
-   by the healthcare review. Nothing downstream catches it (the schema, `groundingCheck` and `checkVital` don't
-   cover medication values), and the wrong value also reaches the Triage prompt. Also affects "2 days" inside "12 days"
-   and "daily" inside "twice daily". No failing test written yet.
-2. **Discharge action check is sentence-level, not per drug** (`actionHolds`, `src/server/services/discharge.ts:108-121`): in
-   "Stop ibuprofen and start paracetamol 1 g QDS.", labelling paracetamol `stop` passes, because the sentence contains a stop word.
-   Stop-labelled medications skip the dose, frequency and complex-schedule gaps (`detectGaps`), so a drug to **start** can show as
-   **stop** with no warning. (The take direction for a stop instruction is guarded.) Found 2026-12-17 by the healthcare review of the docs; no test yet.
-3. **Discharge non-English handling depends on the `language` field** (`runDischarge`, `discharge.ts:221,238`):
-   it defaults to `'English'`, so non-English notes sent without `language` skip the
-   `ACTION_UNVERIFIED_NON_ENGLISH` flag and get the English action checks. Found 2026-12-17 by the healthcare review; no test yet.
+None open.
+
+**Fixed 2026-12-17 on branch `feat/1-discharge-grounding` (#1)** (`docs/decisions/fix-intake-discharge-grounding-decisions.md`):
+1. ~~Intake value-in-quote used a substring match ("1 mg" inside "81 mg")~~ **Fixed:** shared whole-token `valueInQuote` in `services/textUtils.ts`.
+2. ~~Discharge action check was sentence-level, so a drug to start could show as "stop"~~ **Fixed:** an action cue must be attached to its own drug; orphan stops and "d/c" are rejected; more stop forms are recognised.
+3. ~~Discharge trusted the default `language: 'English'` for non-English notes~~ **Fixed:** the notes are checked for non-English markers (a heuristic with a known ceiling).
 
 ## Doc/code mismatches (reported, not settled)
 - Commit `3a24ea5` went straight to `main` (the branch was renamed from `pranshu-gupta` to `main` on GitHub), but `AGENTS.md` says never to commit directly to `main`. Still open: should solo docs/infra work keep going to `main`, or through `feat/` branches and PRs?
@@ -127,5 +118,5 @@ PHI persistence policy and BAAs; the Neo4j PCKG; TimescaleDB session logs; Layer
 - The previous `AGENTS.md` listed `npm run dev`, `npm run test:medical-reasoning` and a `wrangler deploy` that don't
   exist. `AGENTS.md` now lists only the real scripts and names the planned ones as not yet available.
 - The `changelog.md` entry "Triage ESI 1 floor and age-aware vitals" describes `age_years` as optional (`age_years: null`).
-  A later (uncommitted) entry supersedes it: the field is now required.
+  A later entry (#1) supersedes it: the field is now required.
 - The previous status doc's Week 3 item "Build automated test suite for clinical modules" was unchecked, but 205 Vitest tests already exist.

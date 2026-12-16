@@ -31,13 +31,13 @@ if (!valuesGrounded) throw new IntakeRejectedError('VALUE_NOT_IN_QUOTE');
 **Why:** found in the healthcare review of Discharge (Step 2). A substring check accepted `"5 mg"` from `"0.5 mg"`, `"25 mg"` or `"2.5-5 mg"`, and `"daily"` from `"twice daily"`: a 10x dose error.
 **Example that triggered this rule:**
 ```ts
-// BAD (still in src/server/services/intake.ts:52-53, see project-status.md Known bug 1)
+// BAD (was in src/server/services/intake.ts until 2026-12-17: "1 mg" passed inside "81 mg")
 norm(quote).toLowerCase().includes(norm(v).toLowerCase())
-// GOOD (valueInQuote in src/server/services/discharge.ts)
+// GOOD (valueInQuote in src/server/services/textUtils.ts, shared by Intake and Discharge)
 const lead = /^\d/.test(v) ? String.raw`(?<![\w.\-–/])` : String.raw`(?<!\w)`;
 const re = new RegExp(`${lead}${escapeRegExp(v)}(?!\\w|\\.\\d)`, 'g');
 ```
-**Corollary:** `tests/discharge.test.ts` (`0.5 mg` vs `5 mg`). **Required follow-up:** apply the same check to Intake, with a test.
+**Corollary:** `tests/discharge.test.ts` (`0.5 mg` vs `5 mg`) and `tests/intake.test.ts` ("rejects a value that is only part of a larger number, word, or frequency").
 
 ### 3. Run deterministic safety scans on the same normalised text the model sees
 **Rule:** normalise the input (`norm`/`canon` in `services/textUtils.ts`: NFKC, strip format characters, collapse whitespace) before any keyword or regex safety screen.
@@ -62,3 +62,28 @@ OPENROUTER_API_KEY: z.string().optional()            // '' passes as a key
 const optional = <T extends z.ZodType>(s: T) => z.preprocess((v) => (v === '' ? undefined : v), s.optional());
 ```
 **Corollary:** `tests/env.test.ts`: "treats an empty OPENROUTER_API_KEY as unset", "reports failing variable names without echoing secret values".
+
+### 5. Attribute an action cue to the drug it governs, not to the whole sentence
+**Rule:** when checking a model's action label (start/stop/continue), accept only a cue attached to that drug (nothing separating them). If a cue can't be attributed to any extracted drug, or a drug has conflicting cues, reject; don't guess.
+**Why:** found in the healthcare reviews (2026-12-17). In "Stop ibuprofen and start paracetamol", a sentence-level check accepted paracetamol labelled `stop`, and stop-labelled drugs skip the dose warnings. "Do not start aspirin" passed as `start`. The first fix split sentences into clauses and lost a later stop ("Continue warfarin 5 mg daily, stop 5 days before surgery" passed as `continue`).
+**Example that triggered this rule:**
+```ts
+// BAD: any stop word in the sentence satisfies a "stop" label for every drug in it
+if (action === 'stop') return sentences.some((s) => ACTION_WORDS.stop.test(s));
+// GOOD (actionHolds in src/server/services/discharge.ts)
+if (cues.some((c) => c.type === 'stop' && !names.some((n) => attached(s, n, [c]).size > 0))) return false; // orphan stop
+return near.size === 1 && near.has(action); // exactly one attached cue, and it matches
+```
+**Corollary:** `tests/discharge.test.ts`, "a stop belongs to its own drug, not the whole sentence" (including "never drops a later stop instruction for the same drug").
+
+### 6. Don't trust a defaulted request field for a safety decision
+**Rule:** if a safety check depends on a property of the input (here, its language), check the input too, not just a request field that has a default.
+**Why:** found in the healthcare review (2026-12-17). `language` defaults to `'English'`, so Spanish discharge notes sent without it took the English path, and an unverifiable action label was shown with no warning.
+**Example that triggered this rule:**
+```ts
+// BAD
+const english = /^(english|en)$/i.test(language.trim());
+// GOOD (runDischarge in src/server/services/discharge.ts)
+const english = /^(english|en)$/i.test(language.trim()) && !NON_ENGLISH_MARKERS.test(notes);
+```
+**Corollary:** `tests/discharge.test.ts`, "treats notes as non-English even when the request does not declare a language".

@@ -62,6 +62,20 @@ describe('parseIntakeOutput: grounding', () => {
     expect(reasonOf(r)).toBe('VALUE_NOT_IN_QUOTE');
   });
 
+  it('rejects a value that is only part of a larger number, word, or frequency (whole tokens only)', () => {
+    const med = (dose: string | null, frequency: string | null, source_quote: string) =>
+      record({ chief_complaint: null, symptoms: [], red_flag_mentions: [], medications: [{ name: 'aspirin', dose, frequency, source_quote, ...ctx }] });
+    expect(reasonOf(med('1 mg', 'daily', 'aspirin 81 mg daily'))).toBe('VALUE_NOT_IN_QUOTE');
+    expect(reasonOf(med('5 mg', null, 'aspirin 0.5 mg'), 'Takes aspirin 0.5 mg.')).toBe('VALUE_NOT_IN_QUOTE');
+    expect(reasonOf(med('0.5 mg', null, 'aspirin 0.5 mg'), 'Takes aspirin 0.5 mg.')).toBeNull();
+    expect(reasonOf(med('81 mg', 'daily', 'aspirin 81 mg twice daily'), 'Takes aspirin 81 mg twice daily.')).toBe('VALUE_NOT_IN_QUOTE');
+    expect(reasonOf(med('81 mg', 'twice daily', 'aspirin 81 mg twice daily'), 'Takes aspirin 81 mg twice daily.')).toBeNull();
+    const symptom = (duration: string) =>
+      record({ symptoms: [{ name: 'cough', onset: null, duration, severity: null, source_quote: 'cough for 12 days', ...ctx }], red_flag_mentions: [], chief_complaint: null });
+    expect(reasonOf(symptom('2 days'), 'Pt has cough for 12 days. Takes aspirin 81 mg daily.')).toBe('VALUE_NOT_IN_QUOTE');
+    expect(reasonOf(symptom('12 days'), 'Pt has cough for 12 days. Takes aspirin 81 mg daily.')).toBeNull();
+  });
+
   it('accepts values that match their quote case-insensitively', () => {
     const r = record({ medications: [{ name: 'Aspirin', dose: '81 MG', frequency: 'Daily', source_quote: 'aspirin 81 mg daily', ...ctx }] });
     expect(reasonOf(r)).toBeNull();
