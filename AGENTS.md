@@ -1,40 +1,69 @@
-# AEGIS Project Memory & Operating Directives
+# AEGIS: rules for contributors and coding agents
 
-## 1. Project Overview & Identity
-- **Project Name:** AEGIS (Advanced Medical AI System with Explainable Decision-Making)
-- **Classification:** Healthcare Clinical AI System — HIPAA Compliant Architecture
-- **Core Mission:** Rebuild the client-side Google AI Studio prototype into a secure, production-grade clinical copilot with transparent chain-of-thought reasoning, multi-layer hallucination verification, and server-side secret isolation.
-- **Active Phase:** Phase 1 (Foundation & Backend Ownership via Option A: Hosted Models + RAG)
-- **Authoritative Docs:** Consult \`project-spec.md\` for functional requirements, \`architecture.md\` for node topology, and \`docs/features/\` for deep subsystem specifications.
+AEGIS (Advanced Medical AI System with Explainable Decision-Making) rebuilds a client-side Google AI Studio
+prototype as a server-side clinical copilot. It is a clinician-supervised documentation aid with grounded,
+explainable output. This file holds rules and pointers only. Status lives in `project-status.md`.
 
-## 2. Tech Stack & Dependencies
-- **Frontend:** React, TypeScript, Tailwind CSS, shadcn/ui
-- **Backend / API Gateway:** Node.js / Express (or Next.js App Router API handlers), TypeScript
-- **Inference & Orchestration:** OpenRouter API (\`openrouter.ai/api/v1\`), DeepSeek-R1 (primary reasoning workhorse), Gemini 3 Flash / MedGemini-2.5 (multimodal & voice), Meta Llama-3-70B-Medical (cost-optimized fallback)
-- **Edge Security & Routing:** Cloudflare Workers, KV Namespaces, Analytics Engine
-- **Persistence & Auditing:** TimescaleDB / PostgreSQL (node-level session logs and audit trails), Neo4j (Patient-Centric Knowledge Graph — Phase 2+ deferred)
-- **Agent Extensions:** \`skills.sh\` (\`vercel/medical-terminology\`, \`healthcare/hipaa-compliance\`, \`security/input-validation\`)
+## Read First (before any non-trivial task)
+1. `architecture.md`: the context doc (system boundary, request flow, repo map, interfaces, how to run).
+2. `project-status.md`: the status doc (what's done, next, blocked, open questions, known bugs).
+3. `CODING_RULES.md`: lessons from real bugs.
+4. The decision note in `docs/decisions/` for the issue you're touching, if one exists.
 
-## 3. Strict Operating Rules & Guardrails
-- **Zero Client-Side Secrets:** NEVER expose API keys in client-side bundles (remediates legacy \`VITE_GEMINI_API_KEY\`). All model requests must route through the server-side API Gateway.
-- **Branch Protection:** NEVER commit directly to \`main\`. Create isolated branches following \`feat/<issue-id>-<name>\` or \`fix/<issue-id>-<name>\`.
-- **Grounding Mandate:** All clinical claims produced by reasoning nodes must be grounded against retrieved medical guidelines or medical ontologies (UMLS/SNOMED).
-- **No Hallucinated Feature Attribution:** Do NOT apply SHAP feature perturbation to free-text LLM reasoning; use native DeepSeek-R1/Gemini Chain-of-Thought (CoT) traces and explicit citation mapping.
-- **PHI Persistence Restriction:** Do NOT write Patient Identifiable Information (PHI) to disk or database until explicit Business Associate Agreements (BAAs) and user consent workflows are deployed.
-- **Accessibility Floor:** Clinical interfaces must feature full keyboard navigation, screen-reader labels, 44px minimum touch targets, and color-plus-icon severity indicators.
+No shared or mirrored docs: this repo doesn't mirror contracts from another repo.
 
-## 4. Key CLI Commands
-- **Development Server:** \`npm run dev\`
-- **Gateway Server:** \`npm run dev:server\`
-- **Lint & Code Style:** \`npm run lint\`
-- **Type Checking:** \`npx tsc --noEmit\`
-- **Unit & Integration Tests:** \`npm run test\`
-- **Medical Reasoning Tests:** \`npm run test:medical-reasoning\`
-- **Cloudflare Worker Deploy:** \`npx wrangler deploy security/cloudflare_audit.ts\`
+## Source of truth
+- **Active direction:** Phase 1, Option A (hosted models via OpenRouter + RAG), from `project-spec.md` §4.
+- **Requirements:** `project-spec.md` (PRD + EDD). **Subsystem specs:** `docs/features/*.md`. These are target
+  designs: many parts are not built yet. `project-status.md` says which parts are.
+- **Background only:** the legacy AI Studio prototype (not in this repo) and the `[1.0.0]`/`[2.1.0]` entries in `changelog.md`.
+- When docs and code disagree, **surface the mismatch** (tell the owner and record it in the decision note or
+  under Open questions in `project-status.md`). Don't silently fix either side.
 
-## 5. Documentation Maintenance Protocol
-- Immediately register recurring reasoning errors or policy updates into this file.
-- After completing any feature or milestone:
-  1. Add an entry to \`changelog.md\` under \`[Unreleased]\`.
-  2. Update session state in \`project-status.md\` ("Where We Left Off").
-  3. Keep \`architecture.md\` synchronized if service boundaries or schemas change.
+## Standard flow (every non-trivial change)
+1. **Brainstorm:** clarify intent; check `project-status.md` and the related decision notes.
+2. **Update docs:** write or update `docs/decisions/<issue>-<slug>-decisions.md` before coding (template: `docs/decisions/_template.md`).
+3. **Tests first:** write them from the requirements and acceptance criteria, not from the implementation.
+4. **Implement:** one scoped change at a time, within the agreed files.
+5. **Update** `architecture.md` and `project-status.md` if behaviour, structure or status changed.
+6. **Changelog:** add `.changelog/YYYY-MM-DD-<slug>.md` (template: `.changelog/template.md`): what changed,
+   who is affected, any migration needed.
+
+Skip steps only for trivial changes (typo, config tweak). When in doubt, don't skip.
+
+## Working rules
+- Work from the repo docs, not from conversational memory. Keep changes small.
+- Don't mix refactoring with feature work. Don't touch files outside the task unless needed to keep the build green.
+- Record assumptions in the decision note instead of hiding them.
+- Branches: `feat/<issue>-<name>` or `fix/<issue>-<name>`, where `<issue>` is a GitHub issue number on
+  `Pranshu0204/Aegis2`. PRs go into `main`. **Never commit directly to `main`.**
+- After any real bug (found in review, a hand test or production), add a `CODING_RULES.md` entry.
+
+## Do not
+- Invent requirements when docs exist, or silently change architecture or interfaces.
+- Treat passing tests as proof of correctness, or weaken tests to make code pass.
+- Expand scope without flagging it.
+
+## Clinical and security guardrails (non-negotiable)
+- **Zero client-side secrets:** API keys live only in the server env (`.env`, never `VITE_*`). All model calls go through the gateway.
+- **Grounding mandate:** every clinical claim must be grounded: today as a verbatim `source_quote` from the input,
+  and later against retrieved guidelines or ontologies (UMLS/SNOMED) once retrieval (Node 2) exists.
+  Never let the model fill in values that aren't in the source.
+- **Deterministic safety first:** red-flag screens and urgency floors are server code that the model cannot
+  override, and they must survive AI outages.
+- **No PHI persistence:** never write patient text to disk, a database or logs until BAAs and consent workflows
+  exist. Logs carry metadata only (module, model, latency, status, error *name*), never request bodies or provider error messages.
+- **No SHAP on LLM text:** explanations come from native chain-of-thought traces and citation mapping.
+- **Accessibility floor (for the future UI):** full keyboard navigation, screen-reader labels, 44px touch targets, and severity shown with colour plus an icon.
+- Clinical thresholds (`services/redFlags.ts`) need clinician sign-off before any real use. Don't change them without a decision note.
+
+## Commands (verified against `package.json`)
+| Task | Command |
+|---|---|
+| Gateway dev server (watch) | `npm run dev:server` |
+| Gateway, no watch | `npm run start:server` |
+| Tests (Vitest) | `npm run test` |
+| Type check / lint (same thing: `tsc --noEmit`) | `npm run lint` or `npx tsc --noEmit` |
+
+Not yet available: no client app, so no `npm run dev`; no `test:medical-reasoning` script; no Cloudflare Worker
+(`security/` is empty and `wrangler` isn't installed).

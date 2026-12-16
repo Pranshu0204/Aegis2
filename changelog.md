@@ -1,6 +1,8 @@
 # Changelog
 
-All notable changes to the AEGIS Medical AI system will be documented in this file.
+> **Frozen as of 2026-12-17.** New entries go in `.changelog/YYYY-MM-DD-<slug>.md`, one per PR (see `.changelog/template.md`). This file is history.
+
+All notable changes to the AEGIS Medical AI system up to 2026-12-17 are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
